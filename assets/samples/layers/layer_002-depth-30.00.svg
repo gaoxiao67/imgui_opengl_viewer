@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="420" viewBox="0 0 640 420">
+  <polygon points="320,78 530,190 450,350 190,350 110,190"
+           fill="#f0a64b" fill-opacity="0.24"
+           stroke="#f0a64b" stroke-width="6"/>
+  <ellipse cx="320" cy="220" rx="150" ry="90"
+           fill="none" stroke="#ffd28a" stroke-width="4"/>
+</svg>

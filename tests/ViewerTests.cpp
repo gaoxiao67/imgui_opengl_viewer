@@ -1,0 +1,223 @@
+#include "viewer/core/Camera2D.h"
+#include "viewer/core/LayerMetadata.h"
+#include "viewer/core/MeshBuilder.h"
+#include "viewer/core/ViewCamera.h"
+#include "viewer/platform/UserSettings.h"
+#include "viewer/svg/SvgParser.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <exception>
+#include <filesystem>
+#include <iostream>
+#include <limits>
+#include <stdexcept>
+#include <string>
+
+namespace {
+
+void check(bool condition, const char* message) {
+    if (!condition) {
+        throw std::runtime_error(message);
+    }
+}
+
+void testSvgParsingAndMeshBuilding() {
+    const std::string svg = R"SVG(
+        <svg xmlns="http://www.w3.org/2000/svg" width="200" height="120" viewBox="0 0 200 120">
+          <g fill="#336699" stroke="#ffffff" stroke-width="2" transform="translate(10 5)">
+            <rect x="0" y="0" width="40" height="30"/>
+            <polyline points="0,0 20,20 40,0"/>
+            <circle cx="80" cy="20" r="15"/>
+            <path d="M 20 50 C 40 10, 70 100, 100 50 L 120 70 Q 140 90, 160 60"/>
+            <polygon points="10,100 40,70 70,100"/>
+          </g>
+        </svg>
+    )SVG";
+
+    viewer::svg::SvgParser parser;
+    viewer::core::SceneData scene = parser.parseString(svg, "test.svg");
+    check(scene.shapes.size() == 2,
+          "Rect, polyline and circle should be excluded while parsing.");
+    check(scene.shapes[0].type == viewer::core::SvgElementType::Path,
+          "Path element type was not preserved.");
+    check(scene.shapes[1].type == viewer::core::SvgElementType::Polygon,
+          "Polygon element type was not preserved.");
+    check(scene.bounds.valid(), "Scene bounds were not generated.");
+
+    viewer::core::MeshBuildStats stats;
+    viewer::core::SceneMesh mesh = viewer::core::MeshBuilder::build(scene, &stats);
+    check(!mesh.vertices.empty(), "Mesh has no vertices.");
+    check(!mesh.indices.empty(), "Mesh has no triangles.");
+    for (const viewer::core::DrawBatch& batch : mesh.batches) {
+        if (batch.primitive == viewer::core::DrawPrimitive::Triangles) {
+            check(batch.indexCount % 3 == 0, "Triangle batch index count is invalid.");
+        } else if (batch.primitive == viewer::core::DrawPrimitive::Lines) {
+            check(batch.indexCount % 2 == 0, "Line batch index count is invalid.");
+        } else {
+            check(batch.indexCount >= 2, "Line-strip batch is too small.");
+        }
+    }
+    check(mesh.batches.size() >= 5, "Fill and stroke batches were not emitted.");
+    const auto lineStrip = std::find_if(
+        mesh.batches.begin(), mesh.batches.end(), [](const viewer::core::DrawBatch& batch) {
+            return batch.primitive == viewer::core::DrawPrimitive::LineStrip;
+        });
+    check(lineStrip != mesh.batches.end(), "SVG strokes did not generate GL_LINE_STRIP batches.");
+    check(stats.sourceShapes == 2, "Mesh source shape count is wrong.");
+    check(mesh.bounds.valid(), "Mesh bounds were not generated.");
+}
+
+void testViewBoxAndArc() {
+    const std::string svg = R"SVG(
+        <svg xmlns="http://www.w3.org/2000/svg" width="300" height="300" viewBox="100 50 100 100">
+          <path d="M 120 100 A 30 30 0 0 1 180 100" fill="none" stroke="black"/>
+        </svg>
+    )SVG";
+    viewer::svg::SvgParser parser({0.1F, 12});
+    viewer::core::SceneData scene = parser.parseString(svg, "arc.svg");
+    check(scene.shapes.size() == 1, "Arc path was not parsed.");
+    check(!scene.shapes.front().contours.empty() &&
+              scene.shapes.front().contours.front().points.size() > 4,
+          "Arc was not flattened.");
+    check(scene.bounds.min.x >= 50.0F && scene.bounds.max.x <= 250.0F,
+          "ViewBox transform produced unexpected coordinates.");
+}
+
+void testCameraFitting() {
+    viewer::core::Camera2D camera;
+    camera.setViewport(800.0F, 600.0F);
+    camera.fit({{0.0F, 0.0F}, {400.0F, 200.0F}});
+    check(camera.zoom() > 1.0F, "Camera did not fit the scene.");
+    const viewer::core::Rect visible = camera.visibleBounds();
+    check(visible.intersects({{0.0F, 0.0F}, {400.0F, 200.0F}}),
+          "Camera visible bounds do not include the scene.");
+}
+
+void testDepthMetadataAndLayerStack() {
+    const auto depth =
+        viewer::core::depthFromFilename("D:/layers/layer_128-depth-60.20.svg");
+    check(depth.has_value() && std::abs(*depth - 60.20F) < 1.0e-5F,
+          "Depth value was not read from the SVG file name.");
+    check(!viewer::core::depthFromFilename("example.svg").has_value(),
+          "A file without depth metadata returned a depth.");
+
+    viewer::svg::SvgParser parser;
+    viewer::core::SceneData lower = parser.parseString(
+        R"(<svg width="100" height="100"><polygon points="5,5 95,5 50,95" fill="red"/></svg>)");
+    viewer::core::SceneData upper = parser.parseString(
+        R"(<svg width="100" height="100"><path d="M 5 5 L 95 5 L 50 95 Z" fill="blue"/></svg>)");
+    lower.depth = 0.0F;
+    lower.depthFromFilename = true;
+    upper.depth = 60.20F;
+    upper.depthFromFilename = true;
+
+    viewer::core::MeshBuildStats stats;
+    viewer::core::SceneMesh mesh =
+        viewer::core::MeshBuilder::build({lower, upper}, &stats);
+    check(stats.sourceShapes == 2, "Combined scene shape count is wrong.");
+    check(mesh.hasDepthRange(), "Combined scene has no depth range.");
+    check(std::abs(mesh.minDepth - 0.0F) < 1.0e-5F, "Minimum layer depth is wrong.");
+    check(std::abs(mesh.maxDepth - 60.20F) < 1.0e-5F, "Maximum layer depth is wrong.");
+    bool foundFirstLayerBatch = false;
+    bool foundSecondLayerBatch = false;
+    for (const viewer::core::DrawBatch& batch : mesh.batches) {
+        foundFirstLayerBatch = foundFirstLayerBatch || batch.layerIndex == 0;
+        foundSecondLayerBatch = foundSecondLayerBatch || batch.layerIndex == 1;
+    }
+    check(foundFirstLayerBatch && foundSecondLayerBatch,
+          "Draw batches are not associated with their source SVG files.");
+
+    bool foundUpperLayer = false;
+    for (const viewer::core::Vertex& vertex : mesh.vertices) {
+        foundUpperLayer = foundUpperLayer || std::abs(vertex.position.z - 60.20F) < 1.0e-5F;
+    }
+    check(foundUpperLayer, "Layer height was not written to mesh vertices.");
+
+    const auto axisBatch = std::find_if(
+        mesh.batches.begin(), mesh.batches.end(), [](const viewer::core::DrawBatch& batch) {
+            return batch.isAxis;
+        });
+    check(axisBatch != mesh.batches.end(), "3D coordinate axes were not generated.");
+    check(axisBatch->primitive == viewer::core::DrawPrimitive::Lines,
+          "Coordinate axes do not use line primitives.");
+    check(axisBatch->indexCount == 6, "Coordinate axes should contain X, Y and Z lines.");
+}
+
+void testViewModeCamera() {
+    viewer::core::ViewCamera camera;
+    camera.setViewport(800.0F, 600.0F);
+    camera.fit({{0.0F, 0.0F}, {400.0F, 200.0F}}, 0.0F, 60.2F);
+    check(!camera.is3D(), "Camera did not start in 2D mode.");
+    const viewer::core::Vec2 centerPosition = camera.screenToWorld2D({400.0F, 300.0F});
+    check(std::abs(centerPosition.x - 200.0F) < 1.0e-3F &&
+              std::abs(centerPosition.y - 100.0F) < 1.0e-3F,
+          "2D mouse-to-world conversion is incorrect.");
+    const viewer::core::Vec2 topLeftPosition = camera.screenToWorld2D({0.0F, 0.0F});
+    check(topLeftPosition.y > centerPosition.y,
+          "2D projection should use positive Y upward.");
+    const viewer::core::Mat4 orthographic = camera.viewProjectionMatrix();
+    check(orthographic.values[2] == 0.0F && orthographic.values[5] > 0.0F,
+          "2D projection must flatten Z and preserve positive Y upward.");
+
+    camera.toggleMode();
+    check(camera.is3D(), "Camera did not switch to 3D mode.");
+    camera.orbitPixels({40.0F, -20.0F});
+    camera.panPixels({8.0F, 4.0F});
+    camera.zoomWheel(1.0F);
+    const viewer::core::Mat4 matrix = camera.viewProjectionMatrix();
+    for (float value : matrix.values) {
+        check(std::isfinite(value), "3D camera produced a non-finite matrix.");
+    }
+}
+
+void testBundledLayerSamples() {
+    const std::filesystem::path layerDirectory(VIEWER_ASSET_DIR);
+    const std::vector<std::filesystem::path> paths = {
+        layerDirectory / "samples/layers/layer_001-depth-0.00.svg",
+        layerDirectory / "samples/layers/layer_002-depth-30.00.svg",
+        layerDirectory / "samples/layers/layer_003-depth-60.20.svg",
+    };
+    viewer::svg::SvgParser parser;
+    std::vector<viewer::core::SceneData> scenes;
+    for (const auto& path : paths) {
+        viewer::core::SceneData scene = parser.parseFile(path);
+        check(scene.depthFromFilename, "Bundled layer height metadata was not detected.");
+        scenes.push_back(std::move(scene));
+    }
+    check(std::abs(scenes[1].depth - 30.0F) < 1.0e-5F, "Second sample depth is wrong.");
+    check(std::abs(scenes[2].depth - 60.2F) < 1.0e-5F, "Third sample depth is wrong.");
+    viewer::core::SceneMesh mesh = viewer::core::MeshBuilder::build(scenes);
+    check(mesh.hasDepthRange() && std::abs(mesh.maxDepth - 60.2F) < 1.0e-5F,
+          "Bundled layers were not combined at their requested heights.");
+}
+
+void testPersistentLastDirectory() {
+    viewer::platform::UserSettingsStore store;
+    const std::filesystem::path expected =
+        std::filesystem::path(std::getenv("APPDATA")) / "remembered" / "svg-layers";
+    store.save({expected});
+    const viewer::platform::UserSettings loaded = store.load();
+    check(loaded.lastSvgDirectory == expected,
+          "Last SVG directory was not persisted and restored.");
+}
+
+}  // namespace
+
+int main() {
+    try {
+        testSvgParsingAndMeshBuilding();
+        testViewBoxAndArc();
+        testCameraFitting();
+        testDepthMetadataAndLayerStack();
+        testViewModeCamera();
+        testBundledLayerSamples();
+        testPersistentLastDirectory();
+        std::cout << "All viewer tests passed.\n";
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << "Test failure: " << error.what() << '\n';
+        return 1;
+    }
+}

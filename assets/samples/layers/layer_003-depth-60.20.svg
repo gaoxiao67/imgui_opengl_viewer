@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="420" viewBox="0 0 640 420">
+  <circle cx="320" cy="210" r="118"
+          fill="#7e55c7" fill-opacity="0.52"
+          stroke="#d1b8ff" stroke-width="7"/>
+  <circle cx="320" cy="210" r="64"
+          fill="#10161e" stroke="#79c9ff" stroke-width="5"/>
+  <path d="M 250 210 H 390 M 320 140 V 280"
+        fill="none" stroke="#79c9ff" stroke-width="5"/>
+</svg>

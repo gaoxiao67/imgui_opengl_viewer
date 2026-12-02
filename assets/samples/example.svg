@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="800" viewBox="0 0 1200 800">
+  <style>
+    .label { fill: #d9e4f2; }
+    .accent { stroke: #79c9ff; stroke-width: 3; fill: none; }
+  </style>
+
+  <rect width="1200" height="800" fill="#10161e"/>
+
+  <path d="M 0 100 H 1200 M 0 200 H 1200 M 0 300 H 1200 M 0 400 H 1200
+           M 0 500 H 1200 M 0 600 H 1200 M 0 700 H 1200
+           M 100 0 V 800 M 200 0 V 800 M 300 0 V 800 M 400 0 V 800
+           M 500 0 V 800 M 600 0 V 800 M 700 0 V 800 M 800 0 V 800
+           M 900 0 V 800 M 1000 0 V 800 M 1100 0 V 800"
+        fill="none" stroke="#1e2a38" stroke-width="1"/>
+
+  <g transform="translate(45 42)">
+    <rect width="1110" height="716" rx="22" ry="22"
+          fill="#121b25" stroke="#2b3d51" stroke-width="2"/>
+    <text x="32" y="52">SVG batch renderer</text>
+  </g>
+
+  <g transform="translate(90 135)">
+    <circle cx="92" cy="90" r="74" fill="#1b5f88" stroke="#79c9ff" stroke-width="5"/>
+    <rect x="42" y="40" width="100" height="100" rx="14" fill="#f0a64b" opacity="0.82"/>
+    <polygon points="92,28 163,150 21,150" fill="#38b98c" fill-opacity="0.7"/>
+    <path d="M 12 174 C 60 105, 126 205, 178 128"
+          fill="none" stroke="#ff7f9f" stroke-width="9"/>
+  </g>
+
+  <g transform="translate(330 138)" fill="none" stroke="#8b9eb5" stroke-width="2">
+    <ellipse cx="130" cy="95" rx="130" ry="95"/>
+    <ellipse cx="130" cy="95" rx="92" ry="67"/>
+    <ellipse cx="130" cy="95" rx="52" ry="35"/>
+    <line x1="0" y1="95" x2="260" y2="95"/>
+    <line x1="130" y1="0" x2="130" y2="190"/>
+  </g>
+
+  <g transform="translate(670 126)">
+    <rect width="405" height="220" rx="18" fill="#172536" stroke="#35516c" stroke-width="2"/>
+    <path d="M 24 166 C 86 32, 158 210, 224 78 S 330 125, 381 44"
+          fill="none" stroke="#69d2e7" stroke-width="7"/>
+    <path d="M 24 178 Q 96 42, 170 168 T 381 128"
+          fill="none" stroke="#f0a64b" stroke-width="4"/>
+    <path d="M 24 198 A 64 64 0 0 1 152 198"
+          fill="none" stroke="#ff7f9f" stroke-width="5"/>
+  </g>
+
+  <g transform="translate(92 390)">
+    <path d="M 0 44 H 90 A 44 44 0 0 1 178 44 H 260
+             V 178 H 0 Z"
+          fill="#197d87" stroke="#78e5de" stroke-width="4"/>
+    <circle cx="90" cy="44" r="21" fill="#10161e"/>
+    <circle cx="178" cy="44" r="21" fill="#10161e"/>
+    <path d="M 26 126 H 234 M 26 148 H 188"
+          fill="none" stroke="#b8f5ef" stroke-width="7"/>
+  </g>
+
+  <g transform="translate(395 380)">
+    <polygon points="125,0 250,90 202,237 48,237 0,90"
+             fill="#563c84" stroke="#c7a4ff" stroke-width="5"/>
+    <polygon points="125,48 203,105 173,197 77,197 47,105"
+             fill="#211735" stroke-width="0"/>
+    <circle cx="125" cy="126" r="48" fill="#d7bcff" opacity="0.65"/>
+  </g>
+
+  <g transform="translate(724 390)">
+    <rect width="350" height="245" rx="16" fill="#17202b" stroke="#304052" stroke-width="2"/>
+    <path d="M 35 190 L 80 120 L 126 156 L 174 62 L 222 118 L 270 48 L 315 96"
+          fill="none" stroke="#58c985" stroke-width="6"/>
+    <polyline points="35,205 80,168 126,184 174,136 222,154 270,106 315,126"
+              fill="none" stroke="#f0a64b" stroke-width="3"/>
+    <line x1="28" y1="28" x2="322" y2="28" stroke="#304052" stroke-width="2"/>
+  </g>
+
+  <g transform="translate(90 668)">
+    <path d="M 0 32 H 120 V 0 H 240 V 64 H 360 V 8 H 480 V 42 H 600 V 0 H 720"
+          fill="none" stroke="#6f88a3" stroke-width="2"/>
+    <circle cx="0" cy="32" r="5" fill="#79c9ff"/>
+    <circle cx="120" cy="0" r="5" fill="#79c9ff"/>
+    <circle cx="240" cy="64" r="5" fill="#79c9ff"/>
+    <circle cx="360" cy="8" r="5" fill="#79c9ff"/>
+    <circle cx="480" cy="42" r="5" fill="#79c9ff"/>
+    <circle cx="600" cy="0" r="5" fill="#79c9ff"/>
+    <circle cx="720" cy="0" r="5" fill="#79c9ff"/>
+  </g>
+</svg>
