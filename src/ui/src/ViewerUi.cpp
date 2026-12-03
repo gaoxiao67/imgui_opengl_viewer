@@ -98,7 +98,7 @@ void ViewerUi::draw(const ViewerViewStats& stats,
     ImGui::Begin("SVG Viewer Shell", nullptr, flags);
     ImGui::PopStyleVar(2);
 
-    ImGui::BeginChild("##Sidebar", ImVec2(315.0F, 0.0F), false);
+    ImGui::BeginChild("##Sidebar", ImVec2(sidebarWidth_, 0.0F), false);
     ImGui::Dummy(ImVec2(0.0F, 6.0F));
     ImGui::TextColored(ImVec4(0.42F, 0.78F, 0.95F, 1.0F), "VECTOR VIEWER");
     const char* themeButtonText = theme_ == UiTheme::Dark ? "Light theme" : "Dark theme";
@@ -128,7 +128,7 @@ void ViewerUi::draw(const ViewerViewStats& stats,
     if (ImGui::Button("Reload", ImVec2(buttonWidth, 0.0F))) {
         actions.reloadRequested = true;
     }
-    if (ImGui::Button("Import SVG files...", ImVec2(-1.0F, 0.0F))) {
+    if (ImGui::Button("Import SVG / TXT files...", ImVec2(-1.0F, 0.0F))) {
         actions.importRequested = true;
     }
     if (ImGui::Button(stats.is3D ? "Switch to 2D projection" : "Switch to 3D view",
@@ -188,15 +188,48 @@ void ViewerUi::draw(const ViewerViewStats& stats,
     if (!stats.layers.empty()) {
         ImGui::Spacing();
         ImGui::TextUnformatted("File display controls");
-        if (hasSelectedLayer_ && selectedLayerIndex_ >= stats.layers.size()) {
-            hasSelectedLayer_ = false;
+        if (ImGui::Button("Select all files", ImVec2(-1.0F, 0.0F))) {
+            selectedFileSources_.clear();
+            for (const LayerInfo& layer : stats.layers) {
+                selectedFileSources_.push_back(layer.sourcePath);
+            }
+            hasFileSelectionAnchor_ = false;
         }
-        ImGui::SameLine();
-        if (ImGui::SmallButton("Delete selected") && hasSelectedLayer_) {
-            actions.deleteSelectedLayer = true;
-            actions.selectedLayerIndex = selectedLayerIndex_;
-            hasSelectedLayer_ = false;
+        if (ImGui::Button("Select none", ImVec2(-1.0F, 0.0F))) {
+            selectedFileSources_.clear();
+            hasFileSelectionAnchor_ = false;
         }
+        const bool hasFileSelection = !selectedFileSources_.empty();
+        ImGui::BeginDisabled(!hasFileSelection);
+        if (ImGui::Button("Show selected files", ImVec2(-1.0F, 0.0F))) {
+            actions.setSelectedFilesVisibility = true;
+            actions.selectedFilesVisible = true;
+            actions.filesToSetVisibility = selectedFileSources_;
+        }
+        if (ImGui::Button("Hide selected files", ImVec2(-1.0F, 0.0F))) {
+            actions.setSelectedFilesVisibility = true;
+            actions.selectedFilesVisible = false;
+            actions.filesToSetVisibility = selectedFileSources_;
+        }
+        if (ImGui::Button("Delete selected files", ImVec2(-1.0F, 0.0F))) {
+            actions.deleteSelectedFiles = true;
+            actions.filesToDelete = selectedFileSources_;
+            selectedFileSources_.clear();
+            hasFileSelectionAnchor_ = false;
+        }
+        ImGui::EndDisabled();
+        selectedFileSources_.erase(
+            std::remove_if(selectedFileSources_.begin(),
+                           selectedFileSources_.end(),
+                           [&stats](const std::string& source) {
+                               return std::none_of(
+                                   stats.layers.begin(),
+                                   stats.layers.end(),
+                                   [&source](const LayerInfo& layer) {
+                                       return layer.sourcePath == source;
+                                   });
+                           }),
+            selectedFileSources_.end());
         ImGui::BeginChild("##LayerList", ImVec2(0.0F, 238.0F), true);
         for (std::size_t layerIndex = 0; layerIndex < stats.layers.size(); ++layerIndex) {
             const LayerInfo& layer = stats.layers[layerIndex];
@@ -206,25 +239,94 @@ void ViewerUi::draw(const ViewerViewStats& stats,
             const ImVec4 layerColor = toImVec4(layer.fillColor);
             float colorValues[3] = {layerColor.x, layerColor.y, layerColor.z};
             const bool selected =
-                hasSelectedLayer_ && selectedLayerIndex_ == layerIndex;
+                std::find(selectedFileSources_.begin(),
+                          selectedFileSources_.end(),
+                          layer.sourcePath) != selectedFileSources_.end();
 
             ImGui::Checkbox("##Visible", &visible);
             ImGui::SameLine();
-            if (ImGui::Selectable(layer.name.c_str(), selected)) {
-                hasSelectedLayer_ = true;
-                selectedLayerIndex_ = layerIndex;
+            ImGuiTreeNodeFlags treeFlags =
+                ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanAvailWidth;
+            if (selected) {
+                treeFlags |= ImGuiTreeNodeFlags_Selected;
+            }
+            const bool expanded = ImGui::TreeNodeEx(layer.name.c_str(), treeFlags);
+            if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen()) {
+                const ImGuiIO& io = ImGui::GetIO();
+                if (io.KeyShift && hasFileSelectionAnchor_) {
+                    const auto anchor = std::find_if(
+                        stats.layers.begin(),
+                        stats.layers.end(),
+                        [this](const LayerInfo& candidate) {
+                            return candidate.sourcePath == fileSelectionAnchor_;
+                        });
+                    const auto current = stats.layers.begin() +
+                                         static_cast<std::ptrdiff_t>(layerIndex);
+                    if (anchor != stats.layers.end()) {
+                        selectedFileSources_.clear();
+                        auto first = anchor;
+                        auto last = current;
+                        if (first > last) {
+                            std::swap(first, last);
+                        }
+                        for (auto it = first;; ++it) {
+                            selectedFileSources_.push_back(it->sourcePath);
+                            if (it == last) {
+                                break;
+                            }
+                        }
+                    }
+                } else if (io.KeyCtrl) {
+                    const auto selection =
+                        std::find(selectedFileSources_.begin(),
+                                  selectedFileSources_.end(),
+                                  layer.sourcePath);
+                    if (selection != selectedFileSources_.end()) {
+                        selectedFileSources_.erase(selection);
+                    } else {
+                        selectedFileSources_.push_back(layer.sourcePath);
+                    }
+                } else {
+                    selectedFileSources_.clear();
+                    selectedFileSources_.push_back(layer.sourcePath);
+                }
+                hasFileSelectionAnchor_ = true;
+                fileSelectionAnchor_ = layer.sourcePath;
             }
 
-            ImGui::SetNextItemWidth(96.0F);
-            const bool depthChanged = ImGui::DragFloat(
-                "##Z", &depth, 0.1F, -1.0e6F, 1.0e6F, "Z %.3f");
-            const bool depthCommitted = ImGui::IsItemDeactivatedAfterEdit();
-            ImGui::SameLine(112.0F);
+            bool depthChanged = false;
+            bool depthCommitted = false;
+            bool colorChanged = false;
+            if (expanded) {
+                if (layer.editableDepth) {
+                    ImGui::SetNextItemWidth(96.0F);
+                    depthChanged = ImGui::DragFloat(
+                        "##Z", &depth, 0.1F, -1.0e6F, 1.0e6F, "Z %.3f");
+                    depthCommitted = ImGui::IsItemDeactivatedAfterEdit();
+                } else {
+                    ImGui::TextDisabled("Z from XYZ");
+                }
+                ImGui::SameLine(112.0F);
 
-            constexpr ImGuiColorEditFlags colorFlags =
-                ImGuiColorEditFlags_NoInputs;
-            const bool colorChanged =
-                ImGui::ColorEdit3("Color", colorValues, colorFlags);
+                constexpr ImGuiColorEditFlags colorFlags =
+                    ImGuiColorEditFlags_NoInputs;
+                colorChanged =
+                    ImGui::ColorEdit3("Color", colorValues, colorFlags);
+
+                if (!layer.paths.empty()) {
+                    ImGui::Spacing();
+                    ImGui::TextDisabled("Paths");
+                    for (const LayerInfo::PathControl& path : layer.paths) {
+                        bool pathVisible = path.visible;
+                        if (ImGui::Checkbox(path.label.c_str(), &pathVisible)) {
+                            actions.pathVisibilityUpdates.push_back(
+                                {layerIndex, path.pathIndex, pathVisible});
+                        }
+                    }
+                }
+                ImGui::TreePop();
+            }
+
             if (colorChanged || visible != layer.visible || depthChanged ||
                 depthCommitted) {
                 const core::Color color = toColor(colorValues);
@@ -244,10 +346,13 @@ void ViewerUi::draw(const ViewerViewStats& stats,
             ImGui::PopID();
         }
         ImGui::EndChild();
-        if (hasSelectedLayer_ && ImGui::IsKeyPressed(ImGuiKey_Delete, false)) {
-            actions.deleteSelectedLayer = true;
-            actions.selectedLayerIndex = selectedLayerIndex_;
-            hasSelectedLayer_ = false;
+        if (ImGui::IsKeyPressed(ImGuiKey_Delete, false)) {
+            if (!selectedFileSources_.empty()) {
+                actions.deleteSelectedFiles = true;
+                actions.filesToDelete = selectedFileSources_;
+                selectedFileSources_.clear();
+                hasFileSelectionAnchor_ = false;
+            }
         }
     }
     if (!stats.elements.empty()) {
@@ -287,6 +392,27 @@ void ViewerUi::draw(const ViewerViewStats& stats,
                             ? "Left drag: orbit   Right drag: pan\nWheel: zoom   Drop SVG files to load"
                             : "Middle drag: pan   Wheel: zoom\nDrop SVG files to load");
     ImGui::EndChild();
+
+    ImGui::SameLine();
+    const float splitterHeight = ImGui::GetContentRegionAvail().y;
+    ImGui::InvisibleButton("##SidebarSplitter", ImVec2(7.0F, splitterHeight));
+    if (ImGui::IsItemHovered() || ImGui::IsItemActive()) {
+        ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+    }
+    if (ImGui::IsItemActive()) {
+        const ImGuiIO& io = ImGui::GetIO();
+        const float maximumWidth =
+            std::max(280.0F, ImGui::GetMainViewport()->WorkSize.x * 0.65F);
+        sidebarWidth_ =
+            std::clamp(sidebarWidth_ + io.MouseDelta.x, 240.0F, maximumWidth);
+    }
+    const ImVec2 splitterMin = ImGui::GetItemRectMin();
+    const ImVec2 splitterMax = ImGui::GetItemRectMax();
+    ImGui::GetWindowDrawList()->AddRectFilled(
+        ImVec2(splitterMin.x + 2.0F, splitterMin.y),
+        ImVec2(splitterMax.x - 2.0F, splitterMax.y),
+        ImGui::IsItemActive() ? IM_COL32(80, 150, 220, 220)
+                              : IM_COL32(110, 125, 140, 120));
 
     ImGui::SameLine();
     ImGui::BeginChild("##ViewportPanel",

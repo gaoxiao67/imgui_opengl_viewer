@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -159,7 +160,7 @@ void Application::initialize() {
     }
 
     if (!pendingInitialPaths_.empty()) {
-        loadSvgFiles(pendingInitialPaths_, false);
+        loadFiles(pendingInitialPaths_, false);
         pendingInitialPaths_.clear();
     }
 }
@@ -206,21 +207,21 @@ void Application::mainLoop() {
         ui_.draw(makeViewStats(), actions, deltaSeconds);
 
         if (actions.importRequested) {
-            importSvgFiles();
+            importFiles();
         }
         if (actions.sampleRequested) {
-            loadSvgFiles(sampleAssetPaths(), true);
+            loadFiles(sampleAssetPaths(), true);
         }
         if (actions.loadRequested) {
-            loadSvg(actions.path);
+            loadFile(actions.path);
         }
         if (actions.reloadRequested && !loadedPaths_.empty()) {
-            loadSvgFiles(loadedPaths_, false);
+            loadFiles(loadedPaths_, false);
         }
         if (!droppedPaths_.empty()) {
             std::vector<std::filesystem::path> paths = std::move(droppedPaths_);
             droppedPaths_.clear();
-            loadSvgFiles(paths, true);
+            loadFiles(paths, true);
         }
         if (actions.darkTheme != darkTheme_) {
             darkTheme_ = actions.darkTheme;
@@ -230,8 +231,17 @@ void Application::mainLoop() {
             camera_.toggleMode();
             viewportDirty_ = true;
         }
-        if (actions.deleteSelectedLayer) {
-            deleteLayer(actions.selectedLayerIndex);
+        if (actions.deleteSelectedFiles) {
+            deleteFiles(actions.filesToDelete);
+        }
+        if (actions.setSelectedFilesVisibility) {
+            for (std::size_t i = 0; i < scenes_.size() && i < layerAppearances_.size(); ++i) {
+                if (std::find(actions.filesToSetVisibility.begin(),
+                              actions.filesToSetVisibility.end(),
+                              scenes_[i].source) != actions.filesToSetVisibility.end()) {
+                    layerAppearances_[i].visible = actions.selectedFilesVisible;
+                }
+            }
         }
         bool commitDepthOrder = false;
         for (const ui::LayerControlUpdate& update : actions.layerUpdates) {
@@ -247,6 +257,16 @@ void Application::mainLoop() {
                 appearance.strokeColor = update.strokeColor;
             }
             commitDepthOrder = commitDepthOrder || update.depthCommitted;
+        }
+        for (const ui::PathVisibilityUpdate& update : actions.pathVisibilityUpdates) {
+            if (update.layerIndex >= layerAppearances_.size()) {
+                continue;
+            }
+            std::vector<bool>& visibility =
+                layerAppearances_[update.layerIndex].pathVisibility;
+            if (update.pathIndex < visibility.size()) {
+                visibility[update.pathIndex] = update.visible;
+            }
         }
         if (commitDepthOrder) {
             commitLayerDepthOrder();
@@ -314,42 +334,62 @@ void Application::mainLoop() {
     }
 }
 
-void Application::loadSvg(const std::filesystem::path& path) {
-    loadSvgFiles({path}, true);
+void Application::loadFile(const std::filesystem::path& path) {
+    loadFiles({path}, true);
 }
 
-void Application::importSvgFiles() {
+void Application::importFiles() {
     void* nativeWindow = nullptr;
 #if defined(_WIN32)
     nativeWindow = glfwGetWin32Window(window_);
 #endif
     try {
         const std::vector<std::filesystem::path> paths =
-            platform::pickSvgFiles(nativeWindow, lastSvgDirectory_);
+            platform::pickSceneFiles(nativeWindow, lastSvgDirectory_);
         if (paths.empty()) {
             status_ = "SVG file selection cancelled.";
             return;
         }
         lastSvgDirectory_ = paths.front().parent_path();
         settingsStore_.save({lastSvgDirectory_});
-        loadSvgFiles(paths, true);
+        loadFiles(paths, true);
     } catch (const std::exception& error) {
         status_ = std::string("Unable to open the SVG file dialog: ") + error.what();
     }
 }
 
-void Application::deleteLayer(std::size_t layerIndex) {
-    if (layerIndex >= scenes_.size()) {
+void Application::deleteFiles(const std::vector<std::string>& sourcePaths) {
+    if (sourcePaths.empty() || scenes_.empty()) {
         return;
     }
 
-    const std::string removedName =
-        std::filesystem::path(scenes_[layerIndex].source).filename().string();
-    scenes_.erase(scenes_.begin() + static_cast<std::ptrdiff_t>(layerIndex));
-    loadedPaths_.erase(loadedPaths_.begin() + static_cast<std::ptrdiff_t>(layerIndex));
-    layerAppearances_.erase(
-        layerAppearances_.begin() + static_cast<std::ptrdiff_t>(layerIndex));
+    std::vector<core::SceneData> remainingScenes;
+    std::vector<std::filesystem::path> remainingPaths;
+    std::vector<core::LayerAppearance> remainingAppearances;
+    remainingScenes.reserve(scenes_.size());
+    remainingPaths.reserve(scenes_.size());
+    remainingAppearances.reserve(scenes_.size());
+    std::size_t removedCount = 0;
+    for (std::size_t i = 0; i < scenes_.size(); ++i) {
+        const bool remove =
+            std::find(sourcePaths.begin(), sourcePaths.end(), scenes_[i].source) !=
+            sourcePaths.end();
+        if (remove) {
+            ++removedCount;
+            continue;
+        }
+        remainingScenes.push_back(std::move(scenes_[i]));
+        remainingPaths.push_back(std::move(loadedPaths_[i]));
+        remainingAppearances.push_back(std::move(layerAppearances_[i]));
+    }
+    if (removedCount == 0) {
+        status_ = "No selected files were found.";
+        return;
+    }
 
+    scenes_ = std::move(remainingScenes);
+    loadedPaths_ = std::move(remainingPaths);
+    layerAppearances_ = std::move(remainingAppearances);
     if (scenes_.empty()) {
         mesh_ = {};
         meshStats_ = {};
@@ -359,7 +399,7 @@ void Application::deleteLayer(std::size_t layerIndex) {
         hasDepthMetadata_ = false;
         uploadScene();
         ui_.setSourcePath("");
-        status_ = "All SVG files removed.";
+        status_ = "Removed " + std::to_string(removedCount) + " file(s).";
         glfwSetWindowTitle(window_, "SVG Viewer");
         return;
     }
@@ -370,9 +410,10 @@ void Application::deleteLayer(std::size_t layerIndex) {
     hasDepthMetadata_ = false;
     for (const core::SceneData& scene : scenes_) {
         sceneBounds_.include(scene.bounds);
-        minDepth_ = std::min(minDepth_, scene.depth);
-        maxDepth_ = std::max(maxDepth_, scene.depth);
-        hasDepthMetadata_ = hasDepthMetadata_ || scene.depthFromFilename;
+        minDepth_ = std::min(minDepth_, scene.minZ);
+        maxDepth_ = std::max(maxDepth_, scene.maxZ);
+        hasDepthMetadata_ = hasDepthMetadata_ || scene.depthFromFilename ||
+                            scene.sourceType == core::SceneSourceType::TriangleText;
     }
 
     mesh_ = core::MeshBuilder::build(scenes_, &meshStats_);
@@ -381,20 +422,25 @@ void Application::deleteLayer(std::size_t layerIndex) {
     ui_.setSourcePath(loadedPaths_.size() == 1
                           ? loadedPaths_.front().string()
                           : loadedPaths_.front().parent_path().string());
-    status_ = "Removed " + removedName + ".";
     const std::string title =
         scenes_.size() == 1 ? loadedPaths_.front().filename().string()
-                            : std::to_string(scenes_.size()) + " SVG layers";
+                            : std::to_string(scenes_.size()) + " scene files";
     glfwSetWindowTitle(window_, ("SVG Viewer - " + title).c_str());
+    status_ = "Removed " + std::to_string(removedCount) + " file(s).";
 }
 
 void Application::updateLayerDepth(std::size_t layerIndex, float depth) {
     if (layerIndex >= scenes_.size()) {
         return;
     }
+    if (scenes_[layerIndex].sourceType != core::SceneSourceType::Svg) {
+        return;
+    }
 
     scenes_[layerIndex].depth = depth;
     scenes_[layerIndex].depthFromFilename = true;
+    scenes_[layerIndex].minZ = depth;
+    scenes_[layerIndex].maxZ = depth;
     hasDepthMetadata_ = true;
 
     for (const core::DrawBatch& batch : mesh_.batches) {
@@ -411,8 +457,8 @@ void Application::updateLayerDepth(std::size_t layerIndex, float depth) {
     minDepth_ = std::numeric_limits<float>::max();
     maxDepth_ = std::numeric_limits<float>::lowest();
     for (const core::SceneData& scene : scenes_) {
-        minDepth_ = std::min(minDepth_, scene.depth);
-        maxDepth_ = std::max(maxDepth_, scene.depth);
+        minDepth_ = std::min(minDepth_, scene.minZ);
+        maxDepth_ = std::max(maxDepth_, scene.maxZ);
     }
     mesh_.minDepth = minDepth_;
     mesh_.maxDepth = maxDepth_;
@@ -459,9 +505,10 @@ void Application::commitLayerDepthOrder() {
     hasDepthMetadata_ = false;
     for (const core::SceneData& scene : scenes_) {
         sceneBounds_.include(scene.bounds);
-        minDepth_ = std::min(minDepth_, scene.depth);
-        maxDepth_ = std::max(maxDepth_, scene.depth);
-        hasDepthMetadata_ = hasDepthMetadata_ || scene.depthFromFilename;
+        minDepth_ = std::min(minDepth_, scene.minZ);
+        maxDepth_ = std::max(maxDepth_, scene.maxZ);
+        hasDepthMetadata_ = hasDepthMetadata_ || scene.depthFromFilename ||
+                            scene.sourceType == core::SceneSourceType::TriangleText;
     }
 
     mesh_ = core::MeshBuilder::build(scenes_, &meshStats_);
@@ -470,7 +517,21 @@ void Application::commitLayerDepthOrder() {
     status_ = "Layer Z values updated.";
 }
 
-void Application::loadSvgFiles(const std::vector<std::filesystem::path>& paths, bool append) {
+core::SceneData Application::parseSceneFile(const std::filesystem::path& path) {
+    std::string extension = path.extension().string();
+    std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char ch) {
+        return static_cast<char>(std::tolower(ch));
+    });
+    if (extension == ".svg") {
+        return parser_.parseFile(path);
+    }
+    if (extension == ".txt") {
+        return triangleParser_.parseFile(path);
+    }
+    throw std::runtime_error("Unsupported scene file type: " + path.string());
+}
+
+void Application::loadFiles(const std::vector<std::filesystem::path>& paths, bool append) {
     if (paths.empty()) {
         return;
     }
@@ -485,7 +546,7 @@ void Application::loadSvgFiles(const std::vector<std::filesystem::path>& paths, 
         core::LayerAppearance appearance;
     };
 
-    const auto makeAppearance = [] {
+    const auto makeAppearance = [](std::size_t shapeCount) {
         core::LayerAppearance appearance;
         appearance.overrideFill = true;
         appearance.overrideStroke = true;
@@ -494,6 +555,7 @@ void Application::loadSvgFiles(const std::vector<std::filesystem::path>& paths, 
             core::Color::rgba(randomColor.r, randomColor.g, randomColor.b, 128);
         appearance.strokeColor =
             core::Color::rgba(randomColor.r, randomColor.g, randomColor.b, 255);
+        appearance.pathVisibility.assign(shapeCount, true);
         return appearance;
     };
 
@@ -510,7 +572,7 @@ void Application::loadSvgFiles(const std::vector<std::filesystem::path>& paths, 
                 normalizedPaths.end()) {
                 continue;
             }
-            core::SceneData scene = parser_.parseFile(normalized);
+            core::SceneData scene = parseSceneFile(normalized);
             parsedLayers.push_back({std::move(scene), normalized});
             normalizedPaths.push_back(normalized);
         } catch (const std::exception& error) {
@@ -538,8 +600,9 @@ void Application::loadSvgFiles(const std::vector<std::filesystem::path>& paths, 
         }
     }
     for (ParsedLayer& layer : parsedLayers) {
+        const std::size_t shapeCount = layer.scene.shapes.size();
         workingLayers.push_back(
-            {std::move(layer.scene), std::move(layer.path), makeAppearance()});
+            {std::move(layer.scene), std::move(layer.path), makeAppearance(shapeCount)});
     }
 
     std::sort(workingLayers.begin(),
@@ -563,9 +626,10 @@ void Application::loadSvgFiles(const std::vector<std::filesystem::path>& paths, 
     bool hasDepthMetadata = false;
     for (WorkingLayer& layer : workingLayers) {
         combinedBounds.include(layer.scene.bounds);
-        minDepth = std::min(minDepth, layer.scene.depth);
-        maxDepth = std::max(maxDepth, layer.scene.depth);
-        hasDepthMetadata = hasDepthMetadata || layer.scene.depthFromFilename;
+        minDepth = std::min(minDepth, layer.scene.minZ);
+        maxDepth = std::max(maxDepth, layer.scene.maxZ);
+        hasDepthMetadata = hasDepthMetadata || layer.scene.depthFromFilename ||
+                           layer.scene.sourceType == core::SceneSourceType::TriangleText;
         loadedScenes.push_back(std::move(layer.scene));
         acceptedPaths.push_back(std::move(layer.path));
         appearances.push_back(std::move(layer.appearance));
@@ -664,23 +728,42 @@ ui::ViewerViewStats Application::makeViewStats() const {
         const core::LayerAppearance appearance =
             sceneIndex < layerAppearances_.size() ? layerAppearances_[sceneIndex]
                                                   : core::LayerAppearance{};
-        stats.layers.push_back({std::filesystem::path(scene.source).filename().string(),
-                                scene.depth,
-                                scene.depthFromFilename,
-                                appearance.visible,
-                                appearance.overrideFill,
-                                appearance.overrideStroke,
-                                appearance.fillColor,
-                                appearance.strokeColor});
-        for (const core::Shape& shape : scene.shapes) {
+        ui::LayerInfo layer;
+        layer.sourcePath = scene.source;
+        layer.name = std::filesystem::path(scene.source).filename().string();
+        layer.depth = scene.depth;
+        layer.hasDepth = scene.depthFromFilename;
+        layer.editableDepth = scene.sourceType == core::SceneSourceType::Svg;
+        layer.visible = appearance.visible;
+        layer.overrideFill = appearance.overrideFill;
+        layer.overrideStroke = appearance.overrideStroke;
+        layer.fillColor = appearance.fillColor;
+        layer.strokeColor = appearance.strokeColor;
+        stats.layers.push_back(std::move(layer));
+        ui::LayerInfo& layerInfo = stats.layers.back();
+        std::uint32_t pathNumber = 0;
+        for (std::size_t shapeIndex = 0; shapeIndex < scene.shapes.size(); ++shapeIndex) {
+            const core::Shape& shape = scene.shapes[shapeIndex];
             ++elementCounts[std::string(core::svgElementTypeName(shape.type))];
+            if (shape.type == core::SvgElementType::Path) {
+                const bool pathVisible =
+                    shapeIndex >= appearance.pathVisibility.size() ||
+                    appearance.pathVisibility[shapeIndex];
+                layerInfo.paths.push_back(
+                    {static_cast<std::uint32_t>(shapeIndex),
+                     "path #" + std::to_string(++pathNumber),
+                     pathVisible});
+            }
+        }
+        if (!scene.triangles.empty()) {
+            elementCounts["triangle"] += scene.triangles.size();
         }
     }
     for (const auto& [name, count] : elementCounts) {
         stats.elements.push_back({name, count});
     }
     stats.bounds = sceneBounds_;
-    stats.shapeCount = meshStats_.sourceShapes;
+    stats.shapeCount = meshStats_.sourceShapes + meshStats_.sourceTriangles;
     stats.layerCount = scenes_.size();
     stats.vertexCount = mesh_.vertices.size();
     stats.triangleCount = mesh_.indices.size() / 3;

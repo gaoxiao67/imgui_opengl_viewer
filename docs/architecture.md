@@ -5,10 +5,12 @@
 ```text
 app
 ├── svg ──────> core
+├── txt ──────> core
 ├── render ───> core
 └── ui ──────> core
 
 svg  -> tinyxml2
+txt  -> core only
 render -> GLEW / OpenGL
 ui -> Dear ImGui
 app -> GLFW / all modules
@@ -41,13 +43,13 @@ ImGui input
 
 UI 不直接修改场景或 OpenGL 对象。这样后续把加载放到后台线程、增加撤销/重做，或替换 ImGui 页面时，不需要改动 SVG 和 OpenGL 模块。
 
-每个 SVG 文件对应一个 `LayerAppearance`。渲染时按 `DrawBatch::layerIndex` 跳过隐藏文件，并通过颜色 uniform 覆盖填充或线条颜色；原始 SVG 数据和 GPU 顶点缓冲保持不变。
+每个 SVG 文件对应一个 `LayerAppearance`。渲染时按 `DrawBatch::layerIndex` 跳过隐藏文件，并通过颜色 uniform 覆盖填充颜色；原始 SVG 数据和 GPU 顶点缓冲保持不变。
 
 ## Large-data extension points
 
 1. `SvgParser` 当前返回扁平轮廓。超大数据可以先在 `core` 中增加 chunk/section 标识，再按空间分块上传。
 2. `SceneMesh` 已有批次包围盒。后续可按网格分块做 CPU 裁剪，或改为 GPU indirect draw。
-3. 需要更少 draw call 时，可以在 `MeshBuilder` 中按颜色合并几何，同时保持元素类型与填充/描边批次信息。
+3. 需要更少 draw call 时，可以在 `MeshBuilder` 中按颜色合并填充几何，同时保留元素类型和逐 path 可见性信息。
 4. 需要更高曲线质量时，可以保留原始路径指令，在 GPU 端做曲线细分；当前实现为了快速查看而在加载阶段扁平化。
 5. 需要同一进程展示多个独立作品时，可以再增加文档容器；当前的多 SVG 组合按同一作品的图层处理。
 

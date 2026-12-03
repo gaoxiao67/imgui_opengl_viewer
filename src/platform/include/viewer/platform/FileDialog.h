@@ -5,8 +5,8 @@
 
 namespace viewer::platform {
 
-// Opens a multi-select SVG picker. ownerWindow is a native window handle.
-[[nodiscard]] std::vector<std::filesystem::path> pickSvgFiles(
+// Opens a multi-select scene file picker. ownerWindow is a native window handle.
+[[nodiscard]] std::vector<std::filesystem::path> pickSceneFiles(
     void* ownerWindow,
     const std::filesystem::path& initialDirectory);
 

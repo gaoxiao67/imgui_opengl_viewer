@@ -790,6 +790,22 @@ private:
     return points;
 }
 
+[[nodiscard]] bool isFillableContour(const Contour& contour) {
+    std::vector<Vec2> points = contour.points;
+    if (points.size() > 2 && core::length(points.front() - points.back()) <= kTiny) {
+        points.pop_back();
+    }
+    if (points.size() < 3) {
+        return false;
+    }
+
+    float signedArea = 0.0F;
+    for (std::size_t i = 0; i < points.size(); ++i) {
+        signedArea += core::cross(points[i], points[(i + 1) % points.size()]);
+    }
+    return std::abs(signedArea) > kTiny;
+}
+
 class DocumentParser {
 public:
     DocumentParser(SvgParser::Options options, SceneData& scene)
@@ -1000,7 +1016,12 @@ private:
         if (shapeBounds.valid() && shape.stroke.enabled && shape.stroke.width > 0.0F) {
             shapeBounds = shapeBounds.expanded(shape.stroke.width * 0.5F);
         }
-        if (!shapeBounds.valid() || (!shape.fill.enabled && !shape.stroke.enabled)) {
+        if (!shapeBounds.valid() || !shape.fill.enabled) {
+            return;
+        }
+        const bool hasFillableContour =
+            std::any_of(shape.contours.begin(), shape.contours.end(), isFillableContour);
+        if (!hasFillableContour) {
             return;
         }
         scene_.bounds.include(shapeBounds);
@@ -1042,9 +1063,12 @@ core::SceneData SvgParser::parseFile(const std::filesystem::path& file) const {
 
     SceneData scene;
     scene.source = file.string();
+    scene.sourceType = core::SceneSourceType::Svg;
     if (const auto depth = core::depthFromFilename(file); depth.has_value()) {
         scene.depth = *depth;
         scene.depthFromFilename = true;
+        scene.minZ = scene.depth;
+        scene.maxZ = scene.depth;
     }
     DocumentParser parser(options_, scene);
     parser.parse(*root);
@@ -1065,6 +1089,7 @@ core::SceneData SvgParser::parseString(std::string_view xml, std::string sourceN
 
     SceneData scene;
     scene.source = std::move(sourceName);
+    scene.sourceType = core::SceneSourceType::Svg;
     DocumentParser parser(options_, scene);
     parser.parse(*root);
     return scene;

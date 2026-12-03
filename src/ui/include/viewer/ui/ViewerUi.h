@@ -16,14 +16,22 @@ enum class UiTheme {
 };
 
 struct LayerInfo {
+    std::string sourcePath;
     std::string name;
     float depth = 0.0F;
     bool hasDepth = false;
+    bool editableDepth = true;
     bool visible = true;
     bool overrideFill = false;
     bool overrideStroke = false;
     core::Color fillColor = core::Color::rgba(220, 228, 238);
     core::Color strokeColor = core::Color::rgba(80, 170, 230);
+    struct PathControl {
+        std::uint32_t pathIndex = 0;
+        std::string label;
+        bool visible = true;
+    };
+    std::vector<PathControl> paths;
 };
 
 struct LayerControlUpdate {
@@ -41,6 +49,12 @@ struct LayerControlUpdate {
 struct ElementCount {
     std::string name;
     std::size_t count = 0;
+};
+
+struct PathVisibilityUpdate {
+    std::size_t layerIndex = 0;
+    std::uint32_t pathIndex = 0;
+    bool visible = true;
 };
 
 struct ViewerViewStats {
@@ -80,8 +94,12 @@ struct UiActions {
     bool darkTheme = true;
     std::string path;
     std::vector<LayerControlUpdate> layerUpdates;
-    bool deleteSelectedLayer = false;
-    std::size_t selectedLayerIndex = 0;
+    std::vector<PathVisibilityUpdate> pathVisibilityUpdates;
+    std::vector<std::string> filesToDelete;
+    bool deleteSelectedFiles = false;
+    std::vector<std::string> filesToSetVisibility;
+    bool setSelectedFilesVisibility = false;
+    bool selectedFilesVisible = true;
     bool hasMousePosition = false;
     core::Vec2 mouseViewportPosition{};
     core::Vec2 panPixels{};
@@ -110,8 +128,10 @@ private:
     float framesPerSecond_ = 0.0F;
     UiTheme theme_ = UiTheme::Light;
     UiTheme appliedTheme_ = UiTheme::Dark;
-    bool hasSelectedLayer_ = false;
-    std::size_t selectedLayerIndex_ = 0;
+    float sidebarWidth_ = 360.0F;
+    std::vector<std::string> selectedFileSources_;
+    bool hasFileSelectionAnchor_ = false;
+    std::string fileSelectionAnchor_;
 };
 
 }  // namespace viewer::ui

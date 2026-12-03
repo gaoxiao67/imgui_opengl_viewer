@@ -4,6 +4,7 @@
 #include "viewer/core/ViewCamera.h"
 #include "viewer/platform/UserSettings.h"
 #include "viewer/svg/SvgParser.h"
+#include "viewer/txt/TriangleTextParser.h"
 
 #include <algorithm>
 #include <cmath>
@@ -30,6 +31,8 @@ void testSvgParsingAndMeshBuilding() {
             <rect x="0" y="0" width="40" height="30"/>
             <polyline points="0,0 20,20 40,0"/>
             <circle cx="80" cy="20" r="15"/>
+            <path d="M 0 90 L 20 90 L 40 90" fill="none" stroke="black"/>
+            <path d="M 0 80 L 20 80 L 40 80" fill="black"/>
             <path d="M 20 50 C 40 10, 70 100, 100 50 L 120 70 Q 140 90, 160 60"/>
             <polygon points="10,100 40,70 70,100"/>
           </g>
@@ -51,20 +54,24 @@ void testSvgParsingAndMeshBuilding() {
     check(!mesh.vertices.empty(), "Mesh has no vertices.");
     check(!mesh.indices.empty(), "Mesh has no triangles.");
     for (const viewer::core::DrawBatch& batch : mesh.batches) {
-        if (batch.primitive == viewer::core::DrawPrimitive::Triangles) {
-            check(batch.indexCount % 3 == 0, "Triangle batch index count is invalid.");
-        } else if (batch.primitive == viewer::core::DrawPrimitive::Lines) {
-            check(batch.indexCount % 2 == 0, "Line batch index count is invalid.");
-        } else {
-            check(batch.indexCount >= 2, "Line-strip batch is too small.");
-        }
+        check(batch.primitive == viewer::core::DrawPrimitive::Triangles,
+              "Only triangle batches should be emitted.");
+        check(batch.indexCount % 3 == 0, "Triangle batch index count is invalid.");
     }
-    check(mesh.batches.size() >= 5, "Fill and stroke batches were not emitted.");
-    const auto lineStrip = std::find_if(
-        mesh.batches.begin(), mesh.batches.end(), [](const viewer::core::DrawBatch& batch) {
-            return batch.primitive == viewer::core::DrawPrimitive::LineStrip;
+    check(mesh.batches.size() == 3,
+          "Polygon outline and markers must stay inside their original fill batches.");
+    const auto marker = std::find_if(
+        mesh.vertices.begin(), mesh.vertices.end(), [](const viewer::core::Vertex& vertex) {
+            return vertex.markerHalfSizePixels > 0.0F;
         });
-    check(lineStrip != mesh.batches.end(), "SVG strokes did not generate GL_LINE_STRIP batches.");
+    check(marker != mesh.vertices.end(),
+          "Fill vertices did not generate merged point markers.");
+    const auto outline = std::find_if(
+        mesh.vertices.begin(), mesh.vertices.end(), [](const viewer::core::Vertex& vertex) {
+            return vertex.emphasis > 0.0F && vertex.emphasis < 2.0F;
+        });
+    check(outline != mesh.vertices.end(),
+          "Polygon outline geometry was not merged into the fill batch.");
     check(stats.sourceShapes == 2, "Mesh source shape count is wrong.");
     check(mesh.bounds.valid(), "Mesh bounds were not generated.");
 }
@@ -72,7 +79,7 @@ void testSvgParsingAndMeshBuilding() {
 void testViewBoxAndArc() {
     const std::string svg = R"SVG(
         <svg xmlns="http://www.w3.org/2000/svg" width="300" height="300" viewBox="100 50 100 100">
-          <path d="M 120 100 A 30 30 0 0 1 180 100" fill="none" stroke="black"/>
+          <path d="M 120 100 A 30 30 0 0 1 180 100" fill="black"/>
         </svg>
     )SVG";
     viewer::svg::SvgParser parser({0.1F, 12});
@@ -140,9 +147,10 @@ void testDepthMetadataAndLayerStack() {
             return batch.isAxis;
         });
     check(axisBatch != mesh.batches.end(), "3D coordinate axes were not generated.");
-    check(axisBatch->primitive == viewer::core::DrawPrimitive::Lines,
-          "Coordinate axes do not use line primitives.");
-    check(axisBatch->indexCount == 6, "Coordinate axes should contain X, Y and Z lines.");
+    check(axisBatch->primitive == viewer::core::DrawPrimitive::Triangles,
+          "Coordinate axes must be rendered as triangle geometry.");
+    check(axisBatch->indexCount % 3 == 0,
+          "Coordinate axis index count must contain whole triangles.");
 }
 
 void testViewModeCamera() {
@@ -189,8 +197,8 @@ void testBundledLayerSamples() {
     check(std::abs(scenes[1].depth - 30.0F) < 1.0e-5F, "Second sample depth is wrong.");
     check(std::abs(scenes[2].depth - 60.2F) < 1.0e-5F, "Third sample depth is wrong.");
     viewer::core::SceneMesh mesh = viewer::core::MeshBuilder::build(scenes);
-    check(mesh.hasDepthRange() && std::abs(mesh.maxDepth - 60.2F) < 1.0e-5F,
-          "Bundled layers were not combined at their requested heights.");
+    check(mesh.hasDepthRange() && mesh.maxDepth <= 60.2F,
+          "Bundled filled layers have an invalid combined height range.");
 }
 
 void testPersistentLastDirectory() {
@@ -201,6 +209,33 @@ void testPersistentLastDirectory() {
     const viewer::platform::UserSettings loaded = store.load();
     check(loaded.lastSvgDirectory == expected,
           "Last SVG directory was not persisted and restored.");
+}
+
+void testTriangleTextParsing() {
+    viewer::txt::TriangleTextParser parser;
+    viewer::core::SceneData scene = parser.parseString(
+        "# triangle mesh\n"
+        "0 0 5 10 0 15 0 10 20\n"
+        "10 0 15 10 10 30 0 10 20\n",
+        "mesh.txt");
+    check(scene.sourceType == viewer::core::SceneSourceType::TriangleText,
+          "Triangle TXT source type is wrong.");
+    check(scene.triangles.size() == 2, "Triangle TXT line count is wrong.");
+    check(std::abs(scene.minZ - 5.0F) < 1.0e-5F &&
+              std::abs(scene.maxZ - 30.0F) < 1.0e-5F,
+          "Triangle TXT Z range is wrong.");
+
+    viewer::core::MeshBuildStats stats;
+    viewer::core::SceneMesh mesh = viewer::core::MeshBuilder::build(scene, &stats);
+    check(stats.sourceTriangles == 2, "Triangle mesh source count is wrong.");
+    const auto triangleBatch = std::find_if(
+        mesh.batches.begin(), mesh.batches.end(), [](const viewer::core::DrawBatch& batch) {
+            return batch.primitive == viewer::core::DrawPrimitive::Triangles;
+        });
+    check(triangleBatch != mesh.batches.end(), "Triangle TXT did not generate triangles.");
+    check(std::abs(mesh.minDepth - 5.0F) < 1.0e-5F &&
+              std::abs(mesh.maxDepth - 30.0F) < 1.0e-5F,
+          "Triangle mesh Z range is wrong.");
 }
 
 }  // namespace
@@ -214,6 +249,7 @@ int main() {
         testViewModeCamera();
         testBundledLayerSamples();
         testPersistentLastDirectory();
+        testTriangleTextParsing();
         std::cout << "All viewer tests passed.\n";
         return 0;
     } catch (const std::exception& error) {

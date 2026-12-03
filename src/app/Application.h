@@ -5,6 +5,7 @@
 #include "viewer/core/ViewCamera.h"
 #include "viewer/render/BatchRenderer.h"
 #include "viewer/svg/SvgParser.h"
+#include "viewer/txt/TriangleTextParser.h"
 #include "viewer/ui/ViewerUi.h"
 #include "viewer/platform/UserSettings.h"
 
@@ -30,10 +31,11 @@ private:
     void initialize();
     void shutdown();
     void mainLoop();
-    void loadSvg(const std::filesystem::path& path);
-    void loadSvgFiles(const std::vector<std::filesystem::path>& paths, bool append);
-    void importSvgFiles();
-    void deleteLayer(std::size_t layerIndex);
+    void loadFile(const std::filesystem::path& path);
+    void loadFiles(const std::vector<std::filesystem::path>& paths, bool append);
+    void importFiles();
+    [[nodiscard]] core::SceneData parseSceneFile(const std::filesystem::path& path);
+    void deleteFiles(const std::vector<std::string>& sourcePaths);
     void updateLayerDepth(std::size_t layerIndex, float depth);
     void commitLayerDepthOrder();
     void createWindow();
@@ -47,6 +49,7 @@ private:
 
     GLFWwindow* window_ = nullptr;
     svg::SvgParser parser_;
+    txt::TriangleTextParser triangleParser_;
     ui::ViewerUi ui_;
     render::BatchRenderer renderer_;
     core::ViewCamera camera_;

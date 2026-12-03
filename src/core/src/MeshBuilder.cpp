@@ -42,7 +42,8 @@ void finishBatch(SceneMesh& mesh,
                  int layerIndex = -1,
                  bool isAxis = false,
                  std::uint32_t elementIndex = 0,
-                 std::uint32_t contourIndex = 0) {
+                 std::uint32_t contourIndex = 0,
+                 std::uint32_t pathIndex = std::numeric_limits<std::uint32_t>::max()) {
     if (mesh.indices.size() == firstIndex || !bounds.valid()) {
         return;
     }
@@ -59,6 +60,7 @@ void finishBatch(SceneMesh& mesh,
     batch.layerIndex = layerIndex;
     batch.elementIndex = elementIndex;
     batch.contourIndex = contourIndex;
+    batch.pathIndex = pathIndex;
     batch.isAxis = isAxis;
     mesh.batches.push_back(batch);
     mesh.bounds.include(batch.bounds);
@@ -69,23 +71,57 @@ void finishBatch(SceneMesh& mesh,
 
 void appendAxes(SceneMesh& mesh, float requestedLength) {
     const float length = requestedLength > 0.0F ? requestedLength : 1.0F;
-    const std::uint32_t base = static_cast<std::uint32_t>(mesh.vertices.size());
-    mesh.vertices.push_back({{0.0F, 0.0F, 0.0F}, Color::rgba(239, 88, 88)});
-    mesh.vertices.push_back({{length, 0.0F, 0.0F}, Color::rgba(239, 88, 88)});
-    mesh.vertices.push_back({{0.0F, 0.0F, 0.0F}, Color::rgba(92, 205, 122)});
-    mesh.vertices.push_back({{0.0F, length, 0.0F}, Color::rgba(92, 205, 122)});
-    mesh.vertices.push_back({{0.0F, 0.0F, 0.0F}, Color::rgba(89, 155, 255)});
-    mesh.vertices.push_back({{0.0F, 0.0F, length}, Color::rgba(89, 155, 255)});
-
     const std::size_t firstIndex = mesh.indices.size();
-    for (std::uint32_t i = 0; i < 6; ++i) {
-        mesh.indices.push_back(base + i);
-    }
+    Rect bounds;
+    const float thickness = std::max(length * 0.004F, 0.01F);
+    const auto appendBar = [&mesh, &bounds, thickness](Vec3 start,
+                                                       Vec3 end,
+                                                       Vec3 side1,
+                                                       Vec3 side2,
+                                                       Color color) {
+        side1 = side1 * thickness;
+        side2 = side2 * thickness;
+        const std::uint32_t base = static_cast<std::uint32_t>(mesh.vertices.size());
+        const Vec3 corners[8] = {
+            start - side1 - side2, start + side1 - side2,
+            start + side1 + side2, start - side1 + side2,
+            end - side1 - side2,   end + side1 - side2,
+            end + side1 + side2,   end - side1 + side2,
+        };
+        for (Vec3 corner : corners) {
+            mesh.vertices.push_back({corner, color});
+            bounds.include(Vec2{corner.x, corner.y});
+        }
+        constexpr std::uint32_t faces[] = {
+            0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6,
+            0, 4, 5, 0, 5, 1, 1, 5, 6, 1, 6, 2,
+            2, 6, 7, 2, 7, 3, 3, 7, 4, 3, 4, 0,
+        };
+        for (std::uint32_t index : faces) {
+            mesh.indices.push_back(base + index);
+        }
+    };
+    appendBar({0.0F, 0.0F, 0.0F},
+              {length, 0.0F, 0.0F},
+              {0.0F, 1.0F, 0.0F},
+              {0.0F, 0.0F, 1.0F},
+              Color::rgba(239, 88, 88));
+    appendBar({0.0F, 0.0F, 0.0F},
+              {0.0F, length, 0.0F},
+              {1.0F, 0.0F, 0.0F},
+              {0.0F, 0.0F, 1.0F},
+              Color::rgba(92, 205, 122));
+    appendBar({0.0F, 0.0F, 0.0F},
+              {0.0F, 0.0F, length},
+              {1.0F, 0.0F, 0.0F},
+              {0.0F, 1.0F, 0.0F},
+              Color::rgba(89, 155, 255));
     DrawBatch axisBatch;
     axisBatch.firstIndex = static_cast<std::uint32_t>(firstIndex);
-    axisBatch.indexCount = 6;
-    axisBatch.bounds = {{0.0F, 0.0F}, {length, length}};
-    axisBatch.primitive = DrawPrimitive::Lines;
+    axisBatch.indexCount =
+        static_cast<std::uint32_t>(mesh.indices.size() - firstIndex);
+    axisBatch.bounds = bounds;
+    axisBatch.primitive = DrawPrimitive::Triangles;
     axisBatch.isAxis = true;
     mesh.batches.push_back(axisBatch);
 }
@@ -186,40 +222,106 @@ void appendFilledContour(SceneMesh& mesh,
                            base + remaining[i + 1]);
         }
     }
+
+    Color outlineColor = color;
+    outlineColor.a = 255;
+    for (std::size_t i = 0; i < polygon.size(); ++i) {
+        const Vec2 a = polygon[i];
+        const Vec2 b = polygon[(i + 1) % polygon.size()];
+        if (core::length(b - a) <= kEpsilon) {
+            continue;
+        }
+        const std::uint32_t outlineBase =
+            static_cast<std::uint32_t>(mesh.vertices.size());
+        const Vec3 lineDirection{b.x - a.x, b.y - a.y, 0.0F};
+        mesh.vertices.push_back({{a.x, a.y, depth},
+                                 outlineColor,
+                                 {},
+                                 0.0F,
+                                 1.0F,
+                                 lineDirection,
+                                 1.0F,
+                                 0.5F});
+        mesh.vertices.push_back({{a.x, a.y, depth},
+                                 outlineColor,
+                                 {},
+                                 0.0F,
+                                 1.0F,
+                                 lineDirection,
+                                 -1.0F,
+                                 0.5F});
+        mesh.vertices.push_back({{b.x, b.y, depth},
+                                 outlineColor,
+                                 {},
+                                 0.0F,
+                                 1.0F,
+                                 lineDirection,
+                                 1.0F,
+                                 0.5F});
+        mesh.vertices.push_back({{b.x, b.y, depth},
+                                 outlineColor,
+                                 {},
+                                 0.0F,
+                                 1.0F,
+                                 lineDirection,
+                                 -1.0F,
+                                 0.5F});
+        appendTriangle(mesh, outlineBase, outlineBase + 1, outlineBase + 2);
+        appendTriangle(mesh, outlineBase + 1, outlineBase + 3, outlineBase + 2);
+    }
+
+    constexpr float markerHalfSizePixels = 1.25F;
+    constexpr Vec2 markerCorners[4] = {
+        {-1.0F, -1.0F},
+        {1.0F, -1.0F},
+        {1.0F, 1.0F},
+        {-1.0F, 1.0F},
+    };
+    for (Vec2 point : polygon) {
+        const std::uint32_t markerBase = static_cast<std::uint32_t>(mesh.vertices.size());
+        Color markerColor = color;
+        markerColor.a = 255;
+        for (Vec2 corner : markerCorners) {
+            mesh.vertices.push_back(
+                {{point.x, point.y, depth}, markerColor, corner, markerHalfSizePixels, 2.0F});
+        }
+        appendTriangle(mesh, markerBase, markerBase + 1, markerBase + 2);
+        appendTriangle(mesh, markerBase, markerBase + 2, markerBase + 3);
+    }
 }
 
-bool appendStrokedContour(SceneMesh& mesh,
-                          const Contour& contour,
-                          Color color,
-                          float width,
-                          float depth,
-                          Rect& batchBounds,
-                          MeshBuildStats* stats) {
-    if (contour.points.size() < 2 || width <= 0.0F) {
-        if (stats != nullptr) {
-            ++stats->skippedContours;
-        }
-        return false;
+void appendSpatialTriangles(SceneMesh& mesh,
+                            const SceneData& scene,
+                            MeshBuildStats* stats,
+                            const MeshBuildOptions& options) {
+    if (scene.triangles.empty()) {
+        return;
     }
 
-    std::vector<Vec2> points = contour.points;
-    if (points.size() > 2 && nearlyEqual(points.front(), points.back())) {
-        points.pop_back();
+    const Color fillColor = Color::rgba(220, 228, 238);
+    const std::size_t fillFirstIndex = mesh.indices.size();
+    Rect batchBounds;
+    for (const SpatialTriangle& triangle : scene.triangles) {
+        const std::uint32_t triangleBase =
+            static_cast<std::uint32_t>(mesh.vertices.size());
+        mesh.vertices.push_back({triangle.a, fillColor});
+        mesh.vertices.push_back({triangle.b, fillColor});
+        mesh.vertices.push_back({triangle.c, fillColor});
+        appendTriangle(mesh, triangleBase, triangleBase + 1, triangleBase + 2);
+        batchBounds.include(Vec2{triangle.a.x, triangle.a.y});
+        batchBounds.include(Vec2{triangle.b.x, triangle.b.y});
+        batchBounds.include(Vec2{triangle.c.x, triangle.c.y});
     }
-    if (points.size() < 2) {
-        return false;
-    }
+    finishBatch(mesh,
+                fillFirstIndex,
+                batchBounds,
+                false,
+                stats,
+                DrawPrimitive::Triangles,
+                SvgElementType::Unknown,
+                1.0F,
+                options.layerIndex);
 
-    const std::uint32_t base = static_cast<std::uint32_t>(mesh.vertices.size());
-    for (Vec2 point : points) {
-        mesh.vertices.push_back({{point.x, point.y, depth}, color});
-        mesh.indices.push_back(static_cast<std::uint32_t>(mesh.vertices.size() - 1));
-        batchBounds.include(point);
-    }
-    if (contour.closed) {
-        mesh.indices.push_back(base);
-    }
-    return true;
 }
 
 void appendMesh(SceneMesh& destination, const SceneMesh& source) {
@@ -254,6 +356,7 @@ SceneMesh MeshBuilder::build(const SceneData& scene, MeshBuildStats* stats, Opti
     if (stats != nullptr) {
         *stats = {};
         stats->sourceShapes = scene.shapes.size();
+        stats->sourceTriangles = scene.triangles.size();
     }
 
     for (std::size_t shapeIndex = 0; shapeIndex < scene.shapes.size(); ++shapeIndex) {
@@ -281,75 +384,23 @@ SceneMesh MeshBuilder::build(const SceneData& scene, MeshBuildStats* stats, Opti
                             options.layerIndex,
                             false,
                             static_cast<std::uint32_t>(shapeIndex),
-                            static_cast<std::uint32_t>(contourIndex));
+                            static_cast<std::uint32_t>(contourIndex),
+                            static_cast<std::uint32_t>(shapeIndex));
             }
         }
 
-        if (shape.stroke.enabled && shape.stroke.width > 0.0F) {
-            for (std::size_t contourIndex = 0; contourIndex < shape.contours.size();
-                 ++contourIndex) {
-                const std::size_t firstIndex = mesh.indices.size();
-                Rect batchBounds;
-                if (appendStrokedContour(mesh,
-                                         shape.contours[contourIndex],
-                                         shape.stroke.color,
-                                         shape.stroke.width,
-                                         scene.depth,
-                                         batchBounds,
-                                         stats)) {
-                    finishBatch(mesh,
-                                firstIndex,
-                                batchBounds,
-                                true,
-                                stats,
-                                DrawPrimitive::LineStrip,
-                                shape.type,
-                                shape.stroke.width,
-                                options.layerIndex,
-                                false,
-                                static_cast<std::uint32_t>(shapeIndex),
-                                static_cast<std::uint32_t>(contourIndex));
-                }
-            }
-        } else if (shape.fill.enabled) {
-            // Filled contours get an automatic same-color boundary so that
-            // densely overlapping paths remain visually separable.
-            for (std::size_t contourIndex = 0; contourIndex < shape.contours.size();
-                 ++contourIndex) {
-                const std::size_t firstIndex = mesh.indices.size();
-                Rect batchBounds;
-                Contour outline = shape.contours[contourIndex];
-                outline.closed = true;
-                if (appendStrokedContour(mesh,
-                                         outline,
-                                         shape.fill.color,
-                                         1.0F,
-                                         scene.depth,
-                                         batchBounds,
-                                         stats)) {
-                    finishBatch(mesh,
-                                firstIndex,
-                                batchBounds,
-                                true,
-                                stats,
-                                DrawPrimitive::LineStrip,
-                                shape.type,
-                                1.0F,
-                                options.layerIndex,
-                                false,
-                                static_cast<std::uint32_t>(shapeIndex),
-                                static_cast<std::uint32_t>(contourIndex));
-                }
-            }
-        }
     }
+
+    appendSpatialTriangles(mesh, scene, stats, options);
 
     if (mesh.bounds.valid()) {
         mesh.bounds.include(scene.bounds);
     }
     if (!mesh.indices.empty()) {
-        mesh.minDepth = scene.depth;
-        mesh.maxDepth = scene.depth;
+        for (const Vertex& vertex : mesh.vertices) {
+            mesh.minDepth = std::min(mesh.minDepth, vertex.position.z);
+            mesh.maxDepth = std::max(mesh.maxDepth, vertex.position.z);
+        }
     }
     if (options.includeAxes) {
         const float automaticLength =
@@ -373,6 +424,7 @@ SceneMesh MeshBuilder::build(const std::vector<SceneData>& scenes,
         layerOptions.layerIndex = static_cast<int>(sceneIndex);
         SceneMesh layer = build(scene, &layerStats, layerOptions);
         totals.sourceShapes += layerStats.sourceShapes;
+        totals.sourceTriangles += layerStats.sourceTriangles;
         totals.skippedContours += layerStats.skippedContours;
         appendMesh(combined, layer);
     }

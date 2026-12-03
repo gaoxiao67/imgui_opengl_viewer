@@ -48,6 +48,7 @@ private:
     int colorOverrideLocation_ = -1;
     int useColorOverrideLocation_ = -1;
     int flattenDepthLocation_ = -1;
+    int viewportSizeLocation_ = -1;
     std::size_t indexCount_ = 0;
     std::size_t batchCount_ = 0;
     std::vector<core::DrawBatch> batches_;

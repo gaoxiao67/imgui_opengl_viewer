@@ -85,6 +85,7 @@ void BatchRenderer::initialize(const std::filesystem::path& shaderDirectory) {
     colorOverrideLocation_ = glGetUniformLocation(program_, "uColorOverride");
     useColorOverrideLocation_ = glGetUniformLocation(program_, "uUseColorOverride");
     flattenDepthLocation_ = glGetUniformLocation(program_, "uFlattenDepth");
+    viewportSizeLocation_ = glGetUniformLocation(program_, "uViewportPixels");
 
     glGenVertexArrays(1, &vertexArray_);
     glGenBuffers(1, &vertexBuffer_);
@@ -107,6 +108,50 @@ void BatchRenderer::initialize(const std::filesystem::path& shaderDirectory) {
                           GL_TRUE,
                           static_cast<int>(sizeof(core::Vertex)),
                           reinterpret_cast<const void*>(offsetof(core::Vertex, color)));
+    glEnableVertexAttribArray(2);
+    glVertexAttribPointer(2,
+                          2,
+                          GL_FLOAT,
+                          GL_FALSE,
+                          static_cast<int>(sizeof(core::Vertex)),
+                          reinterpret_cast<const void*>(offsetof(core::Vertex, markerOffset)));
+    glEnableVertexAttribArray(3);
+    glVertexAttribPointer(3,
+                          1,
+                          GL_FLOAT,
+                          GL_FALSE,
+                          static_cast<int>(sizeof(core::Vertex)),
+                          reinterpret_cast<const void*>(
+                              offsetof(core::Vertex, markerHalfSizePixels)));
+    glEnableVertexAttribArray(4);
+    glVertexAttribPointer(4,
+                          1,
+                          GL_FLOAT,
+                          GL_FALSE,
+                          static_cast<int>(sizeof(core::Vertex)),
+                          reinterpret_cast<const void*>(offsetof(core::Vertex, emphasis)));
+    glEnableVertexAttribArray(5);
+    glVertexAttribPointer(5,
+                          3,
+                          GL_FLOAT,
+                          GL_FALSE,
+                          static_cast<int>(sizeof(core::Vertex)),
+                          reinterpret_cast<const void*>(offsetof(core::Vertex, lineDirection)));
+    glEnableVertexAttribArray(6);
+    glVertexAttribPointer(6,
+                          1,
+                          GL_FLOAT,
+                          GL_FALSE,
+                          static_cast<int>(sizeof(core::Vertex)),
+                          reinterpret_cast<const void*>(offsetof(core::Vertex, lineSide)));
+    glEnableVertexAttribArray(7);
+    glVertexAttribPointer(7,
+                          1,
+                          GL_FLOAT,
+                          GL_FALSE,
+                          static_cast<int>(sizeof(core::Vertex)),
+                          reinterpret_cast<const void*>(
+                              offsetof(core::Vertex, lineHalfWidthPixels)));
 
     glBindVertexArray(0);
 }
@@ -132,6 +177,7 @@ void BatchRenderer::shutdown() {
     colorOverrideLocation_ = -1;
     useColorOverrideLocation_ = -1;
     flattenDepthLocation_ = -1;
+    viewportSizeLocation_ = -1;
     indexCount_ = 0;
     batchCount_ = 0;
     batches_.clear();
@@ -177,7 +223,6 @@ RenderStats BatchRenderer::draw(const core::ViewCamera& camera,
     }
     glDisable(GL_CULL_FACE);
     glDisable(GL_POLYGON_OFFSET_FILL);
-    glDisable(GL_POLYGON_OFFSET_LINE);
     glEnable(GL_BLEND);
     glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     glClearColor(static_cast<float>(clearColor.r) / 255.0F,
@@ -196,6 +241,9 @@ RenderStats BatchRenderer::draw(const core::ViewCamera& camera,
     glUseProgram(program_);
     glUniformMatrix4fv(projectionLocation_, 1, GL_FALSE, projection.values.data());
     glUniform1i(flattenDepthLocation_, camera.is3D() ? 0 : 1);
+    glUniform2f(viewportSizeLocation_,
+                static_cast<float>(viewportWidth),
+                static_cast<float>(viewportHeight));
     glBindVertexArray(vertexArray_);
 
     const core::Rect visible = camera.visibleBounds();
@@ -205,6 +253,10 @@ RenderStats BatchRenderer::draw(const core::ViewCamera& camera,
             static_cast<std::size_t>(batch.layerIndex) < layerAppearances.size()) {
             layerAppearance = &layerAppearances[static_cast<std::size_t>(batch.layerIndex)];
             if (!layerAppearance->visible) {
+                continue;
+            }
+            if (batch.pathIndex < layerAppearance->pathVisibility.size() &&
+                !layerAppearance->pathVisibility[batch.pathIndex]) {
                 continue;
             }
         }
@@ -217,12 +269,8 @@ RenderStats BatchRenderer::draw(const core::ViewCamera& camera,
             continue;
         }
 
-        const bool isLinePrimitive = batch.primitive != core::DrawPrimitive::Triangles;
         if (batch.isAxis) {
             glDisable(GL_DEPTH_TEST);
-        }
-        if (isLinePrimitive) {
-            glLineWidth(1.0F);
         }
 
         const bool transparentFill =
@@ -235,15 +283,11 @@ RenderStats BatchRenderer::draw(const core::ViewCamera& camera,
             if (batch.primitive == core::DrawPrimitive::Triangles) {
                 glEnable(GL_POLYGON_OFFSET_FILL);
                 glPolygonOffset(-1.0F, depthBias);
-            } else if (isLinePrimitive && !batch.isAxis) {
-                glEnable(GL_POLYGON_OFFSET_LINE);
-                glPolygonOffset(-1.0F, depthBias);
             } else {
-                glDisable(GL_POLYGON_OFFSET_LINE);
+                glDisable(GL_POLYGON_OFFSET_FILL);
             }
         } else {
             glDisable(GL_POLYGON_OFFSET_FILL);
-            glDisable(GL_POLYGON_OFFSET_LINE);
         }
         const bool overrideColor =
             layerAppearance != nullptr &&
@@ -279,13 +323,7 @@ RenderStats BatchRenderer::draw(const core::ViewCamera& camera,
                     static_cast<float>(renderedColor.g) / 255.0F,
                     static_cast<float>(renderedColor.b) / 255.0F,
                     static_cast<float>(renderedColor.a) / 255.0F);
-        GLenum primitive = GL_TRIANGLES;
-        if (batch.primitive == core::DrawPrimitive::LineStrip) {
-            primitive = GL_LINE_STRIP;
-        } else if (batch.primitive == core::DrawPrimitive::Lines) {
-            primitive = GL_LINES;
-        }
-        glDrawElements(primitive,
+        glDrawElements(GL_TRIANGLES,
                        static_cast<GLsizei>(batch.indexCount),
                        GL_UNSIGNED_INT,
                        reinterpret_cast<const void*>(
@@ -296,7 +334,6 @@ RenderStats BatchRenderer::draw(const core::ViewCamera& camera,
         }
         glDepthMask(GL_TRUE);
         glDisable(GL_POLYGON_OFFSET_FILL);
-        glDisable(GL_POLYGON_OFFSET_LINE);
         ++stats.visibleBatches;
         ++stats.drawCalls;
     }

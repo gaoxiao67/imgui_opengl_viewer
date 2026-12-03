@@ -24,6 +24,12 @@ add_library(viewer_svg STATIC
 target_include_directories(viewer_svg PUBLIC src/svg/include)
 target_link_libraries(viewer_svg PUBLIC viewer_core tinyxml2)
 
+add_library(viewer_txt STATIC
+    src/txt/src/TriangleTextParser.cpp
+)
+target_include_directories(viewer_txt PUBLIC src/txt/include)
+target_link_libraries(viewer_txt PUBLIC viewer_core)
+
 add_library(viewer_render STATIC
     src/render/src/BatchRenderer.cpp
 )
@@ -67,6 +73,7 @@ target_link_libraries(viewer_app
     PUBLIC
         viewer_core
         viewer_svg
+        viewer_txt
         viewer_render
         viewer_ui
         viewer_platform
@@ -110,7 +117,7 @@ option(VIEWER_BUILD_TESTS "Build lightweight viewer tests" ON)
 if(VIEWER_BUILD_TESTS)
     enable_testing()
     add_executable(viewer_tests tests/ViewerTests.cpp)
-    target_link_libraries(viewer_tests PRIVATE viewer_svg viewer_core viewer_platform)
+    target_link_libraries(viewer_tests PRIVATE viewer_svg viewer_txt viewer_core viewer_platform)
     target_compile_definitions(viewer_tests PRIVATE
         VIEWER_ASSET_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets"
     )
@@ -124,6 +131,7 @@ endif()
 if(MSVC)
     target_compile_options(viewer_core PRIVATE /W4 /permissive-)
     target_compile_options(viewer_svg PRIVATE /W4 /permissive-)
+    target_compile_options(viewer_txt PRIVATE /W4 /permissive-)
     target_compile_options(viewer_render PRIVATE /W4 /permissive-)
     target_compile_options(viewer_ui PRIVATE /W4 /permissive-)
     target_compile_options(viewer_platform PRIVATE /W4 /permissive-)
@@ -131,6 +139,7 @@ if(MSVC)
 else()
     target_compile_options(viewer_core PRIVATE -Wall -Wextra -Wpedantic)
     target_compile_options(viewer_svg PRIVATE -Wall -Wextra -Wpedantic)
+    target_compile_options(viewer_txt PRIVATE -Wall -Wextra -Wpedantic)
     target_compile_options(viewer_render PRIVATE -Wall -Wextra -Wpedantic)
     target_compile_options(viewer_ui PRIVATE -Wall -Wextra -Wpedantic)
     target_compile_options(viewer_platform PRIVATE -Wall -Wextra -Wpedantic)

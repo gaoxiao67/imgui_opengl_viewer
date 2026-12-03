@@ -13,12 +13,14 @@
 
 namespace viewer::platform {
 
-std::vector<std::filesystem::path> pickSvgFiles(
+std::vector<std::filesystem::path> pickSceneFiles(
     void* ownerWindow,
     const std::filesystem::path& initialDirectory) {
 #if defined(_WIN32)
     std::array<wchar_t, 65536> fileBuffer{};
-    constexpr wchar_t filter[] = L"SVG files (*.svg)\0*.svg\0\0";
+    constexpr wchar_t filter[] =
+        L"Scene files (*.svg;*.txt)\0*.svg;*.txt\0SVG files (*.svg)\0*.svg\0"
+        L"Triangle text files (*.txt)\0*.txt\0\0";
     const std::wstring initialPath = initialDirectory.wstring();
 
     OPENFILENAMEW dialog{};
@@ -27,7 +29,7 @@ std::vector<std::filesystem::path> pickSvgFiles(
     dialog.lpstrFilter = filter;
     dialog.lpstrFile = fileBuffer.data();
     dialog.nMaxFile = static_cast<DWORD>(fileBuffer.size());
-    dialog.lpstrTitle = L"Open SVG files";
+    dialog.lpstrTitle = L"Open SVG or triangle TXT files";
     dialog.lpstrInitialDir = initialPath.empty() ? nullptr : initialPath.c_str();
     dialog.Flags = OFN_ALLOWMULTISELECT | OFN_EXPLORER | OFN_FILEMUSTEXIST |
                    OFN_PATHMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR;

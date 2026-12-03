@@ -8,6 +8,7 @@
 | --- | --- | --- |
 | `src/core` | C++ 场景数据、几何类型、相机、网格生成 | `SceneData`、`SceneMesh` |
 | `src/svg` | 解析 SVG XML 和路径，不依赖 OpenGL/ImGui | `SceneData` |
+| `src/txt` | 解析每行一个空间三角形的 TXT 文件，不依赖 SVG/OpenGL/ImGui | `SceneData` |
 | `src/render` | 管理 OpenGL 缓冲、着色器、线段/三角批次、默认帧缓冲直绘 | 矢量绘制结果 |
 | `src/ui` | 只组织 ImGui 界面并产生交互命令 | `UiActions` |
 | `src/platform` | 平台相关入口，当前提供 Windows 多选 SVG 文件对话框 | 文件路径列表 |
@@ -37,7 +38,7 @@ ctest --test-dir build --output-on-failure
 
 - 解析和网格化在加载时完成，帧循环不重新构建路径。
 - 所有形状共享一个 VAO、VBO 和 32 位索引缓冲。
-- 颜色/描边状态形成绘制范围，渲染时按范围调用 `glDrawElements`。
+- 填充颜色形成绘制范围，最终统一通过 `glDrawElements(GL_TRIANGLES, ...)` 绘制。
 - 每个批次保存包围盒，绘制前按当前相机可见区域裁剪。
 - 场景上传后使用 `GL_STATIC_DRAW`，只有重新加载文件才上传几何。
 - 默认帧缓冲启用 8 倍多重采样，OpenGL 线宽固定为 `1.0f`。
@@ -62,16 +63,32 @@ layer_129-depth-72.00.svg  ->  z = 72.0
 - `3D` 中左键拖动旋转，右键或中键拖动平移，滚轮缩放。
 - `2D` 中按住鼠标滚轮（中键）拖动平移，滚轮缩放。
 - 每个导入的 SVG 文件都有独立控件，可切换显示状态并调整颜色。
-- 每个文件加载时随机生成一种颜色，线条不透明，填充统一使用该颜色的 50% 透明度。
-- 同一文件内的子路径使用确定性明暗和透明度变化，并自动绘制轮廓，方便辨认重叠层次。
+- 每个文件加载时随机生成一种颜色，填充统一使用半透明版本。
+- 同一文件内的子路径使用确定性明暗和透明度变化，并在同一填充批次内绘制不透明轮廓，方便辨认相交部分。
+- 填充轮廓的每个顶点使用固定 2.5 像素大小的点标记；标记几何合并在同一填充批次内，不会新增独立 path。
+- 每个 SVG 文件控件可以展开，并逐条控制该文件中 `path` 元素是否渲染。
 - 2D 正交视图会实时显示鼠标位置对应的世界坐标。
 
 默认使用亮色主题，界面右上区域可切换明暗主题。程序启动时不会自动导入文件；`Import SVG files...` 会打开标准 Windows 打开文件窗口，支持单选或多选 SVG，也可以把多个 SVG 文件直接拖入窗口。最后选择的目录会保存并在下次启动时恢复。
 
 `Import SVG files...`、路径加载、拖放和“加载示例”均采用增量添加：新文件会追加到现有图层列表，已经加载的相同路径会跳过。`Reload` 会重新读取当前文件列表并整体重建场景。
 
+文件列表支持普通点击单选、`Ctrl` 点击多选和 `Shift` 点击连续范围选择。文件操作按钮纵向排列，包括 `Select all files`、`Select none`、`Show selected files`、`Hide selected files` 和 `Delete selected files`。当前批量显示、隐藏和删除只作用于整个文件，不会删除文件内部的单条 path。
+
 ## 当前 SVG 支持范围
 
-解析器能够识别 `rect`、`circle`、`ellipse`、`line`、`polyline`、`polygon`、`path` 等元素，但当前业务规则会主动排除 `rect`、`polyline` 和 `circle`。其余元素支持 `M/L/H/V/C/S/Q/T/A/Z` 路径命令、相对命令、`viewBox`、`transform` 和常用颜色/描边属性。
+解析器能够识别 `rect`、`circle`、`ellipse`、`line`、`polyline`、`polygon`、`path` 等元素，但当前业务规则会主动排除 `rect`、`polyline` 和 `circle`。其余元素支持 `M/L/H/V/C/S/Q/T/A/Z` 路径命令、相对命令、`viewBox`、`transform` 和常用样式属性；SVG 的显式 stroke 不单独渲染，多边形轮廓作为填充批次的一部分绘制。
+
+只有 SVG 中没有填充、只包含 stroke，或轮廓点不足、面积为 0 的 path 不会进入场景和 path 控件，避免出现切换后画面完全不变的无效项。
 
 当前是查看器基础版本，尚未实现渐变、图案、文本、图片、`<use>`、滤镜和带孔复合路径的严格 `fill-rule`。这些限制集中在 `src/svg` 与 `src/core/MeshBuilder`，不会影响 UI 或 OpenGL 渲染层。
+
+## Triangle TXT 格式
+
+TXT 文件每行包含一个空间三角形的 9 个坐标，依次为三个 `x y z` 点：
+
+```text
+x1 y1 z1 x2 y2 z2 x3 y3 z3
+```
+
+空行和以 `#` 开头的注释会被忽略，9 个坐标必须使用空格分隔。TXT 文件不设置统一图层深度，直接使用顶点自身的 Z 坐标；文件颜色由程序随机生成。

@@ -14,6 +14,11 @@ enum class FillRule : std::uint8_t {
     EvenOdd,
 };
 
+enum class SceneSourceType : std::uint8_t {
+    Svg,
+    TriangleText,
+};
+
 enum class SvgElementType : std::uint8_t {
     Unknown,
     Path,
@@ -97,12 +102,22 @@ struct Shape {
     std::string element;
 };
 
+struct SpatialTriangle {
+    Vec3 a;
+    Vec3 b;
+    Vec3 c;
+};
+
 struct SceneData {
     std::string source;
+    SceneSourceType sourceType = SceneSourceType::Svg;
     float depth = 0.0F;
     bool depthFromFilename = false;
+    float minZ = 0.0F;
+    float maxZ = 0.0F;
     Rect bounds;
     std::vector<Shape> shapes;
+    std::vector<SpatialTriangle> triangles;
     std::vector<std::string> warnings;
 };
 
@@ -112,6 +127,7 @@ struct LayerAppearance {
     bool overrideStroke = false;
     Color fillColor = Color::rgba(220, 228, 238);
     Color strokeColor = Color::rgba(80, 170, 230);
+    std::vector<bool> pathVisibility;
 };
 
 // OpenGL-ready, backend-independent scene mesh. All shapes live in the same
@@ -119,12 +135,16 @@ struct LayerAppearance {
 struct Vertex {
     Vec3 position;
     Color color;
+    Vec2 markerOffset{};
+    float markerHalfSizePixels = 0.0F;
+    float emphasis = 0.0F;
+    Vec3 lineDirection{};
+    float lineSide = 0.0F;
+    float lineHalfWidthPixels = 0.0F;
 };
 
 enum class DrawPrimitive : std::uint8_t {
     Triangles,
-    LineStrip,
-    Lines,
 };
 
 struct DrawBatch {
@@ -138,6 +158,7 @@ struct DrawBatch {
     int layerIndex = -1;
     std::uint32_t elementIndex = 0;
     std::uint32_t contourIndex = 0;
+    std::uint32_t pathIndex = std::numeric_limits<std::uint32_t>::max();
     bool isAxis = false;
 };
 
@@ -154,6 +175,7 @@ struct SceneMesh {
 
 struct MeshBuildStats {
     std::size_t sourceShapes = 0;
+    std::size_t sourceTriangles = 0;
     std::size_t emittedBatches = 0;
     std::size_t skippedContours = 0;
 };
