@@ -135,6 +135,8 @@ struct LayerAppearance {
 struct Vertex {
     Vec3 position;
     Color color;
+    // Offsets are in the projected edge's tangent/normal frame when
+    // lineDirection is set, or in screen X/Y for a plain point marker.
     Vec2 markerOffset{};
     float markerHalfSizePixels = 0.0F;
     float emphasis = 0.0F;

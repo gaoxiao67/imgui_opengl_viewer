@@ -86,6 +86,9 @@ target_compile_definitions(viewer_app PRIVATE
 )
 
 add_executable(imgui_opengl_viewer src/main.cpp)
+if(WIN32)
+    set_target_properties(imgui_opengl_viewer PROPERTIES WIN32_EXECUTABLE TRUE)
+endif()
 target_link_libraries(imgui_opengl_viewer PRIVATE viewer_app)
 
 function(viewer_copy_mingw_runtime target)

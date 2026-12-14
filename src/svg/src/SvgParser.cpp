@@ -828,7 +828,10 @@ public:
 
         const Affine2D rootLocal = parseTransform(
             attribute(root, "transform") != nullptr ? attribute(root, "transform") : "");
-        const Affine2D world = rootTransform * rootLocal;
+        // SVG viewport coordinates grow down; world Y grows up. Reflect about
+        // the shared origin so separate SVG layers do not shift by their heights.
+        constexpr Affine2D svgToWorld = Affine2D::scaling({1.0F, -1.0F});
+        const Affine2D world = svgToWorld * rootTransform * rootLocal;
         const Style rootStyle = parseStyle(root, Style{});
         for (tinyxml2::XMLElement* child = root.FirstChildElement(); child != nullptr;
              child = child->NextSiblingElement()) {

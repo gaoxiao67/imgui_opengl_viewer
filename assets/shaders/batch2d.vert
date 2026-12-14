@@ -23,25 +23,27 @@ void main() {
         position.z = 0.0;
     }
     gl_Position = uViewProjection * vec4(position, 1.0);
-    if (aMarkerHalfSizePixels > 0.0) {
-        vec2 pixelOffset =
-            aMarkerOffset * aMarkerHalfSizePixels * 2.0 / uViewportPixels;
-        gl_Position.xy += pixelOffset * gl_Position.w;
-    }
-    if (aLineHalfWidthPixels > 0.0) {
-        vec4 directionClip =
-            uViewProjection * vec4(position + aLineDirection, 1.0);
-        vec2 screenDirection =
-            (directionClip.xy / directionClip.w - gl_Position.xy / gl_Position.w) *
-            uViewportPixels * 0.5;
-        float directionLength = length(screenDirection);
-        if (directionLength > 0.0001) {
-            vec2 normal =
-                vec2(-screenDirection.y, screenDirection.x) / directionLength;
-            vec2 pixelOffset =
-                normal * aLineSide * aLineHalfWidthPixels * 2.0 / uViewportPixels;
-            gl_Position.xy += pixelOffset * gl_Position.w;
+    if (aMarkerHalfSizePixels > 0.0 || aLineHalfWidthPixels > 0.0) {
+        vec2 pixelOffset = aMarkerOffset * aMarkerHalfSizePixels;
+        if (any(notEqual(aLineDirection, vec3(0.0)))) {
+            vec2 edgeOffset = vec2(0.0);
+            if (gl_Position.w > 0.0) {
+                vec4 edge = uViewProjection * vec4(aLineDirection, 0.0);
+                // Local projected tangent; no need to project an endpoint
+                // that may lie behind the camera in perspective view.
+                vec2 screenDirection = (edge.xy - gl_Position.xy / gl_Position.w * edge.w) *
+                                       uViewportPixels;
+                float directionLength = length(screenDirection);
+                if (directionLength > 0.0001) {
+                    vec2 tangent = screenDirection / directionLength;
+                    vec2 normal = vec2(-tangent.y, tangent.x);
+                    edgeOffset = tangent * pixelOffset.x +
+                                 normal * (pixelOffset.y + aLineSide * aLineHalfWidthPixels);
+                }
+            }
+            pixelOffset = edgeOffset;
         }
+        gl_Position.xy += pixelOffset * (2.0 / uViewportPixels) * gl_Position.w;
     }
     vColor = uUseColorOverride != 0 ? uColorOverride : aColor;
     if (uUseColorOverride != 0 && aEmphasis >= 1.0) {

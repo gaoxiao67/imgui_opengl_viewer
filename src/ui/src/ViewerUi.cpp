@@ -3,6 +3,7 @@
 #include <imgui.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <string_view>
@@ -34,9 +35,20 @@ void drawMetric(const char* label, const char* value) {
 [[nodiscard]] core::Color toColor(const float values[3]) {
     const auto channel = [](float value) {
         return static_cast<std::uint8_t>(
-            std::clamp(value, 0.0F, 1.0F) * 255.0F);
+            std::lround(std::clamp(value, 0.0F, 1.0F) * 255.0F));
     };
     return core::Color::rgba(channel(values[0]), channel(values[1]), channel(values[2]));
+}
+
+[[nodiscard]] bool drawLayerColorToggle(core::Color color) {
+    ImVec4 preview = toImVec4(color);
+    preview.w = 1.0F;
+    const bool swatchClicked = ImGui::ColorButton(
+        "##ColorSwatch", preview,
+        ImGuiColorEditFlags_NoAlpha | ImGuiColorEditFlags_NoTooltip);
+    ImGui::SameLine(0.0F, ImGui::GetStyle().ItemInnerSpacing.x);
+    const bool labelClicked = ImGui::Button("Color");
+    return swatchClicked || labelClicked;
 }
 
 }  // namespace
@@ -233,7 +245,7 @@ void ViewerUi::draw(const ViewerViewStats& stats,
         ImGui::BeginChild("##LayerList", ImVec2(0.0F, 238.0F), true);
         for (std::size_t layerIndex = 0; layerIndex < stats.layers.size(); ++layerIndex) {
             const LayerInfo& layer = stats.layers[layerIndex];
-            ImGui::PushID(static_cast<int>(layerIndex));
+            ImGui::PushID(layer.sourcePath.c_str());
             bool visible = layer.visible;
             float depth = layer.depth;
             const ImVec4 layerColor = toImVec4(layer.fillColor);
@@ -245,13 +257,20 @@ void ViewerUi::draw(const ViewerViewStats& stats,
 
             ImGui::Checkbox("##Visible", &visible);
             ImGui::SameLine();
+
             ImGuiTreeNodeFlags treeFlags =
-                ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanAvailWidth;
+                ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanAvailWidth |
+                ImGuiTreeNodeFlags_NoTreePushOnOpen;
+            if (layer.paths.empty()) {
+                treeFlags |= ImGuiTreeNodeFlags_Leaf;
+            }
             if (selected) {
                 treeFlags |= ImGuiTreeNodeFlags_Selected;
             }
-            const bool expanded = ImGui::TreeNodeEx(layer.name.c_str(), treeFlags);
-            if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen()) {
+            const bool expanded = ImGui::TreeNodeEx("##File", treeFlags, "%s", layer.name.c_str());
+            const bool fileClicked = ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen();
+            ImGui::SetItemTooltip("%s", layer.name.c_str());
+            if (fileClicked) {
                 const ImGuiIO& io = ImGui::GetIO();
                 if (io.KeyShift && hasFileSelectionAnchor_) {
                     const auto anchor = std::find_if(
@@ -294,38 +313,46 @@ void ViewerUi::draw(const ViewerViewStats& stats,
                 fileSelectionAnchor_ = layer.sourcePath;
             }
 
+            // File controls are always visible, before the optional path list.
+            ImGui::Indent();
             bool depthChanged = false;
             bool depthCommitted = false;
-            bool colorChanged = false;
-            if (expanded) {
-                if (layer.editableDepth) {
-                    ImGui::SetNextItemWidth(96.0F);
-                    depthChanged = ImGui::DragFloat(
-                        "##Z", &depth, 0.1F, -1.0e6F, 1.0e6F, "Z %.3f");
-                    depthCommitted = ImGui::IsItemDeactivatedAfterEdit();
+            if (layer.editableDepth) {
+                ImGui::SetNextItemWidth(84.0F);
+                depthChanged = ImGui::DragFloat(
+                    "##Z", &depth, 0.1F, -1.0e6F, 1.0e6F, "Z %.3f");
+                depthCommitted = ImGui::IsItemDeactivatedAfterEdit();
+                ImGui::SameLine();
+            }
+            if (drawLayerColorToggle(layer.fillColor)) {
+                if (colorEditorSource_ == layer.sourcePath) {
+                    colorEditorSource_.clear();
                 } else {
-                    ImGui::TextDisabled("Z from XYZ");
+                    colorEditorSource_ = layer.sourcePath;
                 }
-                ImGui::SameLine(112.0F);
+            }
+            bool colorChanged = false;
+            if (colorEditorSource_ == layer.sourcePath) {
+                ImGui::SetNextItemWidth(std::min(ImGui::GetContentRegionAvail().x,
+                                                 ImGui::GetFrameHeight() * 9.0F));
+                colorChanged = ImGui::ColorPicker3(
+                    "##LayerColor", colorValues,
+                    ImGuiColorEditFlags_NoOptions | ImGuiColorEditFlags_NoSidePreview |
+                        ImGuiColorEditFlags_DisplayRGB | ImGuiColorEditFlags_DisplayHex);
+            }
 
-                constexpr ImGuiColorEditFlags colorFlags =
-                    ImGuiColorEditFlags_NoInputs;
-                colorChanged =
-                    ImGui::ColorEdit3("Color", colorValues, colorFlags);
-
-                if (!layer.paths.empty()) {
-                    ImGui::Spacing();
-                    ImGui::TextDisabled("Paths");
-                    for (const LayerInfo::PathControl& path : layer.paths) {
-                        bool pathVisible = path.visible;
-                        if (ImGui::Checkbox(path.label.c_str(), &pathVisible)) {
-                            actions.pathVisibilityUpdates.push_back(
-                                {layerIndex, path.pathIndex, pathVisible});
-                        }
+            if (expanded && !layer.paths.empty()) {
+                ImGui::Spacing();
+                ImGui::TextDisabled("Paths");
+                for (const LayerInfo::PathControl& path : layer.paths) {
+                    bool pathVisible = path.visible;
+                    if (ImGui::Checkbox(path.label.c_str(), &pathVisible)) {
+                        actions.pathVisibilityUpdates.push_back(
+                            {layerIndex, path.pathIndex, pathVisible});
                     }
                 }
-                ImGui::TreePop();
             }
+            ImGui::Unindent();
 
             if (colorChanged || visible != layer.visible || depthChanged ||
                 depthCommitted) {
@@ -333,10 +360,14 @@ void ViewerUi::draw(const ViewerViewStats& stats,
                 LayerControlUpdate update;
                 update.layerIndex = layerIndex;
                 update.visible = visible;
-                update.overrideFill = true;
-                update.overrideStroke = true;
-                update.fillColor = core::Color::rgba(color.r, color.g, color.b, 128);
-                update.strokeColor = core::Color::rgba(color.r, color.g, color.b, 255);
+                update.overrideFill = colorChanged || layer.overrideFill;
+                update.overrideStroke = colorChanged || layer.overrideStroke;
+                update.fillColor = colorChanged
+                    ? core::Color::rgba(color.r, color.g, color.b, layer.fillColor.a)
+                    : layer.fillColor;
+                update.strokeColor = colorChanged
+                    ? core::Color::rgba(color.r, color.g, color.b, layer.strokeColor.a)
+                    : layer.strokeColor;
                 update.depth = depth;
                 update.depthChanged = depthChanged;
                 update.depthCommitted = depthCommitted;
@@ -346,7 +377,7 @@ void ViewerUi::draw(const ViewerViewStats& stats,
             ImGui::PopID();
         }
         ImGui::EndChild();
-        if (ImGui::IsKeyPressed(ImGuiKey_Delete, false)) {
+        if (!ImGui::IsAnyItemActive() && ImGui::IsKeyPressed(ImGuiKey_Delete, false)) {
             if (!selectedFileSources_.empty()) {
                 actions.deleteSelectedFiles = true;
                 actions.filesToDelete = selectedFileSources_;

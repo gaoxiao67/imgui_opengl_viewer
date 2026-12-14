@@ -31,6 +31,21 @@ void appendTriangle(SceneMesh& mesh, std::uint32_t a, std::uint32_t b, std::uint
     mesh.indices.push_back(c);
 }
 
+void appendDirectionArrow(SceneMesh& mesh, Vec2 center, Vec2 edge, float depth, Color color) {
+    constexpr float halfLengthPixels = 4.0F;
+    constexpr Vec2 corners[] = {{1.0F, 0.0F}, {-1.0F, 0.75F}, {-1.0F, -0.75F}};
+    const auto base = static_cast<std::uint32_t>(mesh.vertices.size());
+    for (Vec2 corner : corners) {
+        mesh.vertices.push_back({{center.x, center.y, depth},
+                                 color,
+                                 corner,
+                                 halfLengthPixels,
+                                 1.0F,
+                                 {edge.x, edge.y, 0.0F}});
+    }
+    appendTriangle(mesh, base, base + 1, base + 2);
+}
+
 void finishBatch(SceneMesh& mesh,
                  std::size_t firstIndex,
                  const Rect& bounds,
@@ -225,12 +240,17 @@ void appendFilledContour(SceneMesh& mesh,
 
     Color outlineColor = color;
     outlineColor.a = 255;
+    float perimeter = 0.0F;
+    std::size_t edgeCount = 0;
     for (std::size_t i = 0; i < polygon.size(); ++i) {
         const Vec2 a = polygon[i];
         const Vec2 b = polygon[(i + 1) % polygon.size()];
-        if (core::length(b - a) <= kEpsilon) {
+        const float edgeLength = core::length(b - a);
+        if (edgeLength <= kEpsilon) {
             continue;
         }
+        perimeter += edgeLength;
+        ++edgeCount;
         const std::uint32_t outlineBase =
             static_cast<std::uint32_t>(mesh.vertices.size());
         const Vec3 lineDirection{b.x - a.x, b.y - a.y, 0.0F};
@@ -287,6 +307,35 @@ void appendFilledContour(SceneMesh& mesh,
         }
         appendTriangle(mesh, markerBase, markerBase + 1, markerBase + 2);
         appendTriangle(mesh, markerBase, markerBase + 2, markerBase + 3);
+    }
+
+    // Sample the perimeter instead of marking every edge of a flattened curve.
+    // Use the original contour, not the order normalized for triangulation.
+    const std::size_t arrowCount = std::min<std::size_t>(edgeCount, 4);
+    if (arrowCount == 0) {
+        return;
+    }
+    const float spacing = perimeter / static_cast<float>(arrowCount);
+    float edgeStart = 0.0F;
+    std::size_t nextArrow = 0;
+    for (std::size_t i = 0; i < polygon.size() && nextArrow < arrowCount; ++i) {
+        const Vec2 a = polygon[i];
+        const Vec2 edge = polygon[(i + 1) % polygon.size()] - a;
+        const float edgeLength = core::length(edge);
+        if (edgeLength <= kEpsilon) {
+            continue;
+        }
+        const float edgeEnd = edgeStart + edgeLength;
+        while (nextArrow < arrowCount) {
+            const float distance = (static_cast<float>(nextArrow) + 0.5F) * spacing;
+            if (distance >= edgeEnd) {
+                break;
+            }
+            const float t = (distance - edgeStart) / edgeLength;
+            appendDirectionArrow(mesh, a + edge * t, edge, depth, outlineColor);
+            ++nextArrow;
+        }
+        edgeStart = edgeEnd;
     }
 }
 

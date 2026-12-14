@@ -130,6 +130,7 @@ private:
     UiTheme appliedTheme_ = UiTheme::Dark;
     float sidebarWidth_ = 360.0F;
     std::vector<std::string> selectedFileSources_;
+    std::string colorEditorSource_;
     bool hasFileSelectionAnchor_ = false;
     std::string fileSelectionAnchor_;
 };

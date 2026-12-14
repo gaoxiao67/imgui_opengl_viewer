@@ -76,6 +76,78 @@ void testSvgParsingAndMeshBuilding() {
     check(mesh.bounds.valid(), "Mesh bounds were not generated.");
 }
 
+void testPolygonDirectionArrows() {
+    using namespace viewer::core;
+    const SceneData scene = viewer::svg::SvgParser{}.parseString(R"SVG(
+        <svg xmlns="http://www.w3.org/2000/svg">
+          <path d="M 10 10 L 50 10 L 50 50 L 10 50 Z"/>
+          <path d="M 10 10 L 10 50 L 50 50 L 50 10 Z"/>
+        </svg>
+    )SVG", "winding.svg");
+    check(scene.shapes.size() == 2, "Both windings must survive SVG parsing.");
+    const SceneMesh mesh = MeshBuilder::build(scene, nullptr, {.includeAxes = false});
+    check(mesh.batches.size() == 2, "Direction arrows must not add draw batches.");
+
+    for (std::size_t path = 0; path < mesh.batches.size(); ++path) {
+        const DrawBatch& batch = mesh.batches[path];
+        check(batch.pathIndex == path, "Arrows must stay in their parent path batch.");
+        const auto& points = scene.shapes[path].contours.front().points;
+        const float winding = cross(points[1] - points[0], points[2] - points[0]);
+        check(path == 0 ? winding < 0.0F : winding > 0.0F,
+              "Clockwise/counterclockwise SVG paths must match the +Z top view.");
+        std::size_t arrowCount = 0;
+        const std::size_t end = std::size_t{batch.firstIndex} + batch.indexCount;
+        for (std::size_t index = batch.firstIndex; index < end; index += 3) {
+            const Vertex& tip = mesh.vertices[mesh.indices[index]];
+            const Vec2 direction{tip.lineDirection.x, tip.lineDirection.y};
+            if (tip.markerHalfSizePixels <= 0.0F || length(direction) == 0.0F) {
+                continue;
+            }
+            check(arrowCount < 4, "Arrow density must stay bounded per contour.");
+            const Vec2 start = points[arrowCount];
+            const Vec2 finish = points[(arrowCount + 1) % 4];
+            const Vec2 center{tip.position.x, tip.position.y};
+            check(length(direction - (finish - start)) < 1.0e-5F,
+                  "Arrow must follow the original winding, including the closing edge.");
+            check(length(center - (start + finish) * 0.5F) < 1.0e-5F,
+                  "An equal-sided square should have one arrow at each edge midpoint.");
+            const Vertex& left = mesh.vertices[mesh.indices[index + 1]];
+            const Vertex& right = mesh.vertices[mesh.indices[index + 2]];
+            check(tip.markerOffset.x > 0.0F && left.markerOffset.x < 0.0F &&
+                      right.markerOffset.x < 0.0F && left.markerOffset.y > 0.0F &&
+                      right.markerOffset.y < 0.0F,
+                  "Arrowhead must point along its projected edge.");
+            ++arrowCount;
+        }
+        check(arrowCount == 4, "Both square windings should emit four arrowheads.");
+    }
+}
+
+void testSvgViewportToWorld() {
+    using namespace viewer::core;
+    const SceneData scene = viewer::svg::SvgParser{}.parseString(R"SVG(
+        <svg width="200" height="100" viewBox="10 20 100 50" transform="translate(2 3)">
+          <g transform="translate(4 6)">
+            <path d="M 10 20 L 40 20 L 10 35 Z"/>
+            <polygon points="10,20 40,20 10,35"/>
+          </g>
+        </svg>
+    )SVG", "viewport.svg");
+    check(scene.shapes.size() == 2, "Expected a path and a polygon.");
+    constexpr Vec2 expected[] = {{12.0F, -18.0F}, {72.0F, -18.0F}, {12.0F, -48.0F}};
+    for (const Shape& shape : scene.shapes) {
+        const auto& points = shape.contours.front().points;
+        check(points.size() >= 3, "The contour lost a vertex.");
+        for (std::size_t i = 0; i < 3; ++i) {
+            check(length(points[i] - expected[i]) < 1.0e-5F,
+                  "Flip SVG Y once after the SVG viewport and element transforms.");
+        }
+    }
+    check(length(scene.bounds.min - Vec2{12.0F, -48.0F}) < 1.0e-5F &&
+              length(scene.bounds.max - Vec2{72.0F, -18.0F}) < 1.0e-5F,
+          "Scene bounds must use the reflected world coordinates.");
+}
+
 void testViewBoxAndArc() {
     const std::string svg = R"SVG(
         <svg xmlns="http://www.w3.org/2000/svg" width="300" height="300" viewBox="100 50 100 100">
@@ -243,6 +315,8 @@ void testTriangleTextParsing() {
 int main() {
     try {
         testSvgParsingAndMeshBuilding();
+        testPolygonDirectionArrows();
+        testSvgViewportToWorld();
         testViewBoxAndArc();
         testCameraFitting();
         testDepthMetadataAndLayerStack();
