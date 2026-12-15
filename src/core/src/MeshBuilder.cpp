@@ -31,6 +31,36 @@ void appendTriangle(SceneMesh& mesh, std::uint32_t a, std::uint32_t b, std::uint
     mesh.indices.push_back(c);
 }
 
+void appendLineSegment(SceneMesh& mesh, Vec2 a, Vec2 b, float depth, Color color) {
+    const auto base = static_cast<std::uint32_t>(mesh.vertices.size());
+    const Vec3 direction{b.x - a.x, b.y - a.y, 0.0F};
+    mesh.vertices.push_back({{a.x, a.y, depth}, color, {}, 0.0F, 1.0F, direction, 1.0F, 0.5F});
+    mesh.vertices.push_back({{a.x, a.y, depth}, color, {}, 0.0F, 1.0F, direction, -1.0F, 0.5F});
+    mesh.vertices.push_back({{b.x, b.y, depth}, color, {}, 0.0F, 1.0F, direction, 1.0F, 0.5F});
+    mesh.vertices.push_back({{b.x, b.y, depth}, color, {}, 0.0F, 1.0F, direction, -1.0F, 0.5F});
+    appendTriangle(mesh, base, base + 1, base + 2);
+    appendTriangle(mesh, base + 1, base + 3, base + 2);
+}
+
+void appendStrokeContour(SceneMesh& mesh, const Contour& contour, Color color,
+                         float depth, Rect& bounds) {
+    const auto& points = contour.points;
+    if (points.size() < 2) {
+        return;
+    }
+    const std::size_t segmentCount = contour.closed ? points.size() : points.size() - 1;
+    for (std::size_t i = 0; i < segmentCount; ++i) {
+        const Vec2 a = points[i];
+        const Vec2 b = points[(i + 1) % points.size()];
+        if (core::length(b - a) <= kEpsilon) {
+            continue;
+        }
+        appendLineSegment(mesh, a, b, depth, color);
+        bounds.include(a);
+        bounds.include(b);
+    }
+}
+
 void appendDirectionArrow(SceneMesh& mesh, Vec2 center, Vec2 edge, float depth, Color color) {
     constexpr float halfLengthPixels = 4.0F;
     constexpr Vec2 corners[] = {{1.0F, 0.0F}, {-1.0F, 0.75F}, {-1.0F, -0.75F}};
@@ -251,43 +281,7 @@ void appendFilledContour(SceneMesh& mesh,
         }
         perimeter += edgeLength;
         ++edgeCount;
-        const std::uint32_t outlineBase =
-            static_cast<std::uint32_t>(mesh.vertices.size());
-        const Vec3 lineDirection{b.x - a.x, b.y - a.y, 0.0F};
-        mesh.vertices.push_back({{a.x, a.y, depth},
-                                 outlineColor,
-                                 {},
-                                 0.0F,
-                                 1.0F,
-                                 lineDirection,
-                                 1.0F,
-                                 0.5F});
-        mesh.vertices.push_back({{a.x, a.y, depth},
-                                 outlineColor,
-                                 {},
-                                 0.0F,
-                                 1.0F,
-                                 lineDirection,
-                                 -1.0F,
-                                 0.5F});
-        mesh.vertices.push_back({{b.x, b.y, depth},
-                                 outlineColor,
-                                 {},
-                                 0.0F,
-                                 1.0F,
-                                 lineDirection,
-                                 1.0F,
-                                 0.5F});
-        mesh.vertices.push_back({{b.x, b.y, depth},
-                                 outlineColor,
-                                 {},
-                                 0.0F,
-                                 1.0F,
-                                 lineDirection,
-                                 -1.0F,
-                                 0.5F});
-        appendTriangle(mesh, outlineBase, outlineBase + 1, outlineBase + 2);
-        appendTriangle(mesh, outlineBase + 1, outlineBase + 3, outlineBase + 2);
+        appendLineSegment(mesh, a, b, depth, outlineColor);
     }
 
     constexpr float markerHalfSizePixels = 1.25F;
@@ -410,34 +404,30 @@ SceneMesh MeshBuilder::build(const SceneData& scene, MeshBuildStats* stats, Opti
 
     for (std::size_t shapeIndex = 0; shapeIndex < scene.shapes.size(); ++shapeIndex) {
         const Shape& shape = scene.shapes[shapeIndex];
-        if (shape.fill.enabled) {
-            for (std::size_t contourIndex = 0; contourIndex < shape.contours.size();
-                 ++contourIndex) {
-                const std::size_t firstIndex = mesh.indices.size();
-                Rect batchBounds;
+        for (std::size_t contourIndex = 0; contourIndex < shape.contours.size(); ++contourIndex) {
+            const Contour& contour = shape.contours[contourIndex];
+            const std::size_t firstIndex = mesh.indices.size();
+            Rect batchBounds;
+            if (shape.fill.enabled) {
                 appendFilledContour(
                     mesh,
-                    shape.contours[contourIndex],
+                    contour,
                     shape.fill.color,
                     scene.depth,
                     batchBounds,
                     stats);
-                finishBatch(mesh,
-                            firstIndex,
-                            batchBounds,
-                            false,
-                            stats,
-                            DrawPrimitive::Triangles,
-                            shape.type,
-                            1.0F,
-                            options.layerIndex,
-                            false,
-                            static_cast<std::uint32_t>(shapeIndex),
-                            static_cast<std::uint32_t>(contourIndex),
-                            static_cast<std::uint32_t>(shapeIndex));
             }
+            const bool strokeOnly = mesh.indices.size() == firstIndex && shape.stroke.enabled &&
+                                    shape.stroke.width > 0.0F && shape.stroke.color.a > 0;
+            if (strokeOnly) {
+                appendStrokeContour(mesh, contour, shape.stroke.color, scene.depth, batchBounds);
+            }
+            finishBatch(mesh, firstIndex, batchBounds, strokeOnly, stats, DrawPrimitive::Triangles,
+                        shape.type, 1.0F, options.layerIndex, false,
+                        static_cast<std::uint32_t>(shapeIndex),
+                        static_cast<std::uint32_t>(contourIndex),
+                        static_cast<std::uint32_t>(shapeIndex));
         }
-
     }
 
     appendSpatialTriangles(mesh, scene, stats, options);

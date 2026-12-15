@@ -1019,12 +1019,20 @@ private:
         if (shapeBounds.valid() && shape.stroke.enabled && shape.stroke.width > 0.0F) {
             shapeBounds = shapeBounds.expanded(shape.stroke.width * 0.5F);
         }
-        if (!shapeBounds.valid() || !shape.fill.enabled) {
+        if (!shapeBounds.valid()) {
             return;
         }
-        const bool hasFillableContour =
+        const bool hasFill = shape.fill.enabled &&
             std::any_of(shape.contours.begin(), shape.contours.end(), isFillableContour);
-        if (!hasFillableContour) {
+        const bool hasStroke = shape.stroke.enabled && shape.stroke.width > 0.0F &&
+            shape.stroke.color.a > 0 &&
+            std::any_of(shape.contours.begin(), shape.contours.end(), [](const Contour& contour) {
+                return std::adjacent_find(contour.points.begin(), contour.points.end(),
+                                          [](Vec2 a, Vec2 b) {
+                                              return core::length(b - a) > kTiny;
+                                          }) != contour.points.end();
+            });
+        if (!hasFill && !hasStroke) {
             return;
         }
         scene_.bounds.include(shapeBounds);

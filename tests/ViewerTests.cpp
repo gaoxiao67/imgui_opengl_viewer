@@ -31,8 +31,7 @@ void testSvgParsingAndMeshBuilding() {
             <rect x="0" y="0" width="40" height="30"/>
             <polyline points="0,0 20,20 40,0"/>
             <circle cx="80" cy="20" r="15"/>
-            <path d="M 0 90 L 20 90 L 40 90" fill="none" stroke="black"/>
-            <path d="M 0 80 L 20 80 L 40 80" fill="black"/>
+            <path d="M 0 80 L 20 80 L 40 80" fill="black" stroke="none"/>
             <path d="M 20 50 C 40 10, 70 100, 100 50 L 120 70 Q 140 90, 160 60"/>
             <polygon points="10,100 40,70 70,100"/>
           </g>
@@ -74,6 +73,31 @@ void testSvgParsingAndMeshBuilding() {
           "Polygon outline geometry was not merged into the fill batch.");
     check(stats.sourceShapes == 2, "Mesh source shape count is wrong.");
     check(mesh.bounds.valid(), "Mesh bounds were not generated.");
+}
+
+void testOpenSvgStroke() {
+    using namespace viewer::core;
+    const SceneData scene = viewer::svg::SvgParser{}.parseString(R"SVG(
+        <svg xmlns="http://www.w3.org/2000/svg">
+          <path d="M 10 10 C 10 40, 50 40, 50 10" fill="none" stroke="black"/>
+          <path d="M 0 0 L 10 0" stroke="black"/>
+          <path d="M 0 0 L 10 0" fill="none" stroke="black" stroke-width="0"/>
+        </svg>
+    )SVG", "open.svg");
+    check(scene.shapes.size() == 2, "Only visible strokes should produce shapes.");
+    const SceneMesh mesh = MeshBuilder::build(scene, nullptr, {.includeAxes = false});
+    check(mesh.batches.size() == 2, "Each visible stroke needs its own path batch.");
+    for (std::size_t i = 0; i < mesh.batches.size(); ++i) {
+        const DrawBatch& batch = mesh.batches[i];
+        const Contour& contour = scene.shapes[i].contours.front();
+        check(!contour.closed && batch.usesStroke && batch.pathIndex == i &&
+                  batch.primitive == DrawPrimitive::Triangles &&
+                  batch.indexCount == (contour.points.size() - 1) * 6,
+              "Open strokes must use two triangles per segment without a closing edge.");
+    }
+    check(std::all_of(mesh.vertices.begin(), mesh.vertices.end(), [](const Vertex& vertex) {
+              return vertex.lineHalfWidthPixels == 0.5F;
+          }), "Stroke width must remain one screen pixel.");
 }
 
 void testPolygonDirectionArrows() {
@@ -315,6 +339,7 @@ void testTriangleTextParsing() {
 int main() {
     try {
         testSvgParsingAndMeshBuilding();
+        testOpenSvgStroke();
         testPolygonDirectionArrows();
         testSvgViewportToWorld();
         testViewBoxAndArc();

@@ -79,9 +79,9 @@ layer_129-depth-72.00.svg  ->  z = 72.0
 
 ## 当前 SVG 支持范围
 
-解析器能够识别 `rect`、`circle`、`ellipse`、`line`、`polyline`、`polygon`、`path` 等元素，但当前业务规则会主动排除 `rect`、`polyline` 和 `circle`。其余元素支持 `M/L/H/V/C/S/Q/T/A/Z` 路径命令、相对命令、`viewBox`、`transform` 和常用样式属性；SVG 的显式 stroke 不单独渲染，多边形轮廓作为填充批次的一部分绘制。
+解析器能够识别 `rect`、`circle`、`ellipse`、`line`、`polyline`、`polygon`、`path` 等元素，但当前业务规则会主动排除 `rect`、`polyline` 和 `circle`。其余元素支持 `M/L/H/V/C/S/Q/T/A/Z` 路径命令、相对命令、`viewBox`、`transform` 和常用样式属性。多边形轮廓随填充绘制，只有有效描边的轮廓以固定 1 像素宽度绘制。
 
-只有 SVG 中没有填充、只包含 stroke，或轮廓点不足、面积为 0 的 path 不会进入场景和 path 控件，避免出现切换后画面完全不变的无效项。
+至少有一个有效填充或描边的 path 才会进入场景和 path 控件。开放描边保留原始端点。
 
 当前是查看器基础版本，尚未实现渐变、图案、文本、图片、`<use>`、滤镜和带孔复合路径的严格 `fill-rule`。这些限制集中在 `src/svg` 与 `src/core/MeshBuilder`，不会影响 UI 或 OpenGL 渲染层。
 
