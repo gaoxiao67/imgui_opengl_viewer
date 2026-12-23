@@ -1,6 +1,7 @@
 #include "viewer/svg/SvgParser.h"
 
 #include "viewer/core/LayerMetadata.h"
+#include "viewer/core/PathText.h"
 
 #include <tinyxml2.h>
 
@@ -9,9 +10,11 @@
 #include <cctype>
 #include <charconv>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <map>
+#include <memory>
 #include <numbers>
 #include <optional>
 #include <set>
@@ -1058,22 +1061,30 @@ SvgParser::SvgParser(Options options) : options_(options) {
 }
 
 core::SceneData SvgParser::parseFile(const std::filesystem::path& file) const {
+    const std::string source = core::pathToUtf8(file);
     std::error_code error;
     if (!std::filesystem::is_regular_file(file, error)) {
-        throw std::runtime_error("SVG file does not exist: " + file.string());
+        throw std::runtime_error("SVG file does not exist: " + source);
     }
 
     tinyxml2::XMLDocument document;
-    if (document.LoadFile(file.string().c_str()) != tinyxml2::XML_SUCCESS) {
-        throw std::runtime_error("Failed to parse SVG XML: " + file.string());
+#if defined(_WIN32)
+    std::unique_ptr<std::FILE, decltype(&std::fclose)> stream(
+        _wfopen(file.c_str(), L"rb"), &std::fclose);
+#else
+    std::unique_ptr<std::FILE, decltype(&std::fclose)> stream(
+        std::fopen(file.c_str(), "rb"), &std::fclose);
+#endif
+    if (!stream || document.LoadFile(stream.get()) != tinyxml2::XML_SUCCESS) {
+        throw std::runtime_error("Failed to read SVG XML: " + source);
     }
     tinyxml2::XMLElement* root = document.RootElement();
     if (root == nullptr || lower(root->Name() != nullptr ? root->Name() : "") != "svg") {
-        throw std::runtime_error("Root element is not <svg>: " + file.string());
+        throw std::runtime_error("Root element is not <svg>: " + source);
     }
 
     SceneData scene;
-    scene.source = file.string();
+    scene.source = source;
     scene.sourceType = core::SceneSourceType::Svg;
     if (const auto depth = core::depthFromFilename(file); depth.has_value()) {
         scene.depth = *depth;

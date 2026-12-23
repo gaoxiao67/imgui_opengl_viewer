@@ -73,7 +73,9 @@ layer_129-depth-72.00.svg  ->  z = 72.0
 
 默认使用亮色主题，界面右上区域可切换明暗主题。程序启动时不会自动导入文件；`Import SVG files...` 会打开标准 Windows 打开文件窗口，支持单选或多选 SVG，也可以把多个 SVG 文件直接拖入窗口。最后选择的目录会保存并在下次启动时恢复。
 
-`Import SVG files...`、路径加载、拖放和“加载示例”均采用增量添加：新文件会追加到现有图层列表，已经加载的相同路径会跳过。`Reload` 会重新读取当前文件列表并整体重建场景。
+`Import SVG / TXT files...`、路径加载、拖放和“加载示例”均采用增量添加：新文件会追加到现有图层列表，已经加载的相同路径会跳过。`Reload` 会重新读取当前文件列表并整体重建场景。
+
+Windows 上也可以用 Arke 导入。点 `Open last folder in Arke` 打开上次导入的目录（没有记录时打开当前目录），在 Arke 中单选或多选文件，再回到查看器点 `Import Arke selection`。只读取 Arke 最近使用的窗口、标签和窗格中的本地 SVG/TXT 文件，支持中文路径，不会打开系统文件选择框。若 Arke 安装在非默认目录，请先手动打开 Arke。
 
 文件列表支持普通点击单选、`Ctrl` 点击多选和 `Shift` 点击连续范围选择。文件操作按钮纵向排列，包括 `Select all files`、`Select none`、`Show selected files`、`Hide selected files` 和 `Delete selected files`。当前批量显示、隐藏和删除只作用于整个文件，不会删除文件内部的单条 path。
 

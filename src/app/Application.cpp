@@ -1,5 +1,7 @@
 #include "Application.h"
 
+#include "viewer/core/PathText.h"
+#include "viewer/platform/ArkeIntegration.h"
 #include "viewer/platform/FileDialog.h"
 
 #include <imgui.h>
@@ -209,11 +211,17 @@ void Application::mainLoop() {
         if (actions.importRequested) {
             importFiles();
         }
+        if (actions.openArkeRequested) {
+            openArke();
+        }
+        if (actions.importArkeSelectionRequested) {
+            importArkeSelection();
+        }
         if (actions.sampleRequested) {
             loadFiles(sampleAssetPaths(), true);
         }
         if (actions.loadRequested) {
-            loadFile(actions.path);
+            loadFile(core::pathFromUtf8(actions.path));
         }
         if (actions.reloadRequested && !loadedPaths_.empty()) {
             loadFiles(loadedPaths_, false);
@@ -350,12 +358,42 @@ void Application::importFiles() {
             status_ = "SVG file selection cancelled.";
             return;
         }
-        lastSvgDirectory_ = paths.front().parent_path();
-        settingsStore_.save({lastSvgDirectory_});
-        loadFiles(paths, true);
+        importSelectedFiles(paths);
     } catch (const std::exception& error) {
         status_ = std::string("Unable to open the SVG file dialog: ") + error.what();
     }
+}
+
+void Application::openArke() {
+    try {
+        std::error_code error;
+        const auto directory = std::filesystem::is_directory(lastSvgDirectory_, error)
+            ? lastSvgDirectory_
+            : std::filesystem::current_path();
+        platform::openDirectoryInArke(directory);
+        status_ = "Opening in Arke: " + core::pathToUtf8(directory);
+    } catch (const std::exception& error) {
+        status_ = std::string("Unable to open Arke: ") + error.what();
+    }
+}
+
+void Application::importArkeSelection() {
+    try {
+        const auto paths = platform::selectedArkeSceneFiles();
+        if (paths.empty()) {
+            status_ = "No SVG or TXT files selected in Arke's active pane.";
+            return;
+        }
+        importSelectedFiles(paths);
+    } catch (const std::exception& error) {
+        status_ = std::string("Unable to import from Arke: ") + error.what();
+    }
+}
+
+void Application::importSelectedFiles(const std::vector<std::filesystem::path>& paths) {
+    lastSvgDirectory_ = paths.front().parent_path();
+    settingsStore_.save({lastSvgDirectory_});
+    loadFiles(paths, true);
 }
 
 void Application::deleteFiles(const std::vector<std::string>& sourcePaths) {
@@ -420,10 +458,10 @@ void Application::deleteFiles(const std::vector<std::string>& sourcePaths) {
     uploadScene();
     camera_.fit(sceneBounds_, minDepth_, maxDepth_);
     ui_.setSourcePath(loadedPaths_.size() == 1
-                          ? loadedPaths_.front().string()
-                          : loadedPaths_.front().parent_path().string());
+                          ? core::pathToUtf8(loadedPaths_.front())
+                          : core::pathToUtf8(loadedPaths_.front().parent_path()));
     const std::string title =
-        scenes_.size() == 1 ? loadedPaths_.front().filename().string()
+        scenes_.size() == 1 ? core::pathToUtf8(loadedPaths_.front().filename())
                             : std::to_string(scenes_.size()) + " scene files";
     glfwSetWindowTitle(window_, ("SVG Viewer - " + title).c_str());
     status_ = "Removed " + std::to_string(removedCount) + " file(s).";
@@ -480,8 +518,7 @@ void Application::commitLayerDepthOrder() {
         if (scenes_[left].depth != scenes_[right].depth) {
             return scenes_[left].depth < scenes_[right].depth;
         }
-        return std::filesystem::path(scenes_[left].source).filename().string() <
-               std::filesystem::path(scenes_[right].source).filename().string();
+        return loadedPaths_[left].filename() < loadedPaths_[right].filename();
     });
 
     std::vector<core::SceneData> orderedScenes;
@@ -518,7 +555,7 @@ void Application::commitLayerDepthOrder() {
 }
 
 core::SceneData Application::parseSceneFile(const std::filesystem::path& path) {
-    std::string extension = path.extension().string();
+    std::string extension = core::pathToUtf8(path.extension());
     std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char ch) {
         return static_cast<char>(std::tolower(ch));
     });
@@ -528,7 +565,7 @@ core::SceneData Application::parseSceneFile(const std::filesystem::path& path) {
     if (extension == ".txt") {
         return triangleParser_.parseFile(path);
     }
-    throw std::runtime_error("Unsupported scene file type: " + path.string());
+    throw std::runtime_error("Unsupported scene file type: " + core::pathToUtf8(path));
 }
 
 void Application::loadFiles(const std::vector<std::filesystem::path>& paths, bool append) {
@@ -611,7 +648,7 @@ void Application::loadFiles(const std::vector<std::filesystem::path>& paths, boo
                   if (left.scene.depth != right.scene.depth) {
                       return left.scene.depth < right.scene.depth;
                   }
-                  return left.path.filename().string() < right.path.filename().string();
+                  return left.path.filename() < right.path.filename();
               });
 
     std::vector<core::SceneData> loadedScenes;
@@ -652,7 +689,7 @@ void Application::loadFiles(const std::vector<std::filesystem::path>& paths, boo
     uploadScene();
     camera_.fit(sceneBounds_, minDepth_, maxDepth_);
     viewportDirty_ = true;
-    ui_.setSourcePath(loadedPaths_.front().string());
+    ui_.setSourcePath(core::pathToUtf8(loadedPaths_.front()));
 
     std::ostringstream status;
     status << (append ? "Added " : "Loaded ") << addedLayerCount << " SVG layer"
@@ -671,7 +708,7 @@ void Application::loadFiles(const std::vector<std::filesystem::path>& paths, boo
     status_ = status.str();
 
     const std::string title =
-        scenes_.size() == 1 ? loadedPaths_.front().filename().string()
+        scenes_.size() == 1 ? core::pathToUtf8(loadedPaths_.front().filename())
                             : std::to_string(scenes_.size()) + " SVG layers";
     glfwSetWindowTitle(window_, ("SVG Viewer - " + title).c_str());
 }
@@ -714,10 +751,10 @@ std::vector<std::filesystem::path> Application::sampleAssetPaths() const {
 ui::ViewerViewStats Application::makeViewStats() const {
     ui::ViewerViewStats stats;
     if (loadedPaths_.size() == 1) {
-        stats.sourcePath = loadedPaths_.front().string();
+        stats.sourcePath = core::pathToUtf8(loadedPaths_.front());
     } else if (!loadedPaths_.empty()) {
         stats.sourcePath = std::to_string(loadedPaths_.size()) + " SVG layers  |  " +
-                           loadedPaths_.front().parent_path().string();
+                           core::pathToUtf8(loadedPaths_.front().parent_path());
     }
     stats.status = status_;
     std::map<std::string, std::size_t> elementCounts;
@@ -730,7 +767,7 @@ ui::ViewerViewStats Application::makeViewStats() const {
                                                   : core::LayerAppearance{};
         ui::LayerInfo layer;
         layer.sourcePath = scene.source;
-        layer.name = std::filesystem::path(scene.source).filename().string();
+        layer.name = core::pathToUtf8(loadedPaths_[sceneIndex].filename());
         layer.depth = scene.depth;
         layer.hasDepth = scene.depthFromFilename;
         layer.editableDepth = scene.sourceType == core::SceneSourceType::Svg;
@@ -793,7 +830,7 @@ void Application::onFileDrop(GLFWwindow* window, int count, const char** paths) 
         application->droppedPaths_.clear();
         for (int i = 0; i < count; ++i) {
             if (paths[i] != nullptr) {
-                application->droppedPaths_.emplace_back(paths[i]);
+                application->droppedPaths_.push_back(core::pathFromUtf8(paths[i]));
             }
         }
     }

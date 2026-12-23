@@ -34,6 +34,9 @@ private:
     void loadFile(const std::filesystem::path& path);
     void loadFiles(const std::vector<std::filesystem::path>& paths, bool append);
     void importFiles();
+    void openArke();
+    void importArkeSelection();
+    void importSelectedFiles(const std::vector<std::filesystem::path>& paths);
     [[nodiscard]] core::SceneData parseSceneFile(const std::filesystem::path& path);
     void deleteFiles(const std::vector<std::string>& sourcePaths);
     void updateLayerDepth(std::size_t layerIndex, float depth);

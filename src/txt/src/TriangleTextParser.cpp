@@ -1,4 +1,5 @@
 #include "viewer/txt/TriangleTextParser.h"
+#include "viewer/core/PathText.h"
 
 #include <cmath>
 #include <fstream>
@@ -79,11 +80,12 @@ core::SceneData parse(std::istream& input, std::string sourceName) {
 }  // namespace
 
 core::SceneData TriangleTextParser::parseFile(const std::filesystem::path& file) const {
+    const std::string source = core::pathToUtf8(file);
     std::ifstream stream(file, std::ios::binary);
     if (!stream) {
-        throw std::runtime_error("Unable to open triangle TXT file: " + file.string());
+        throw std::runtime_error("Unable to open triangle TXT file: " + source);
     }
-    return parse(stream, file.string());
+    return parse(stream, source);
 }
 
 core::SceneData TriangleTextParser::parseString(std::string_view text,

@@ -1,4 +1,5 @@
 #include "viewer/core/LayerMetadata.h"
+#include "viewer/core/PathText.h"
 
 #include <algorithm>
 #include <cctype>
@@ -9,7 +10,7 @@
 namespace viewer::core {
 
 std::optional<float> depthFromFilename(const std::filesystem::path& path) {
-    std::string name = path.filename().string();
+    std::string name = pathToUtf8(path.filename());
     std::transform(name.begin(), name.end(), name.begin(), [](unsigned char ch) {
         return static_cast<char>(std::tolower(ch));
     });

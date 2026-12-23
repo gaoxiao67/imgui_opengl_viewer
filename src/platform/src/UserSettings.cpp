@@ -1,4 +1,5 @@
 #include "viewer/platform/UserSettings.h"
+#include "viewer/core/PathText.h"
 
 #include <cstdlib>
 #include <fstream>
@@ -9,17 +10,6 @@ namespace viewer::platform {
 namespace {
 
 constexpr std::string_view kLastDirectoryKey = "last_svg_directory=";
-
-std::string pathToUtf8(const std::filesystem::path& path) {
-    const std::u8string value = path.u8string();
-    return {reinterpret_cast<const char*>(value.data()), value.size()};
-}
-
-std::filesystem::path pathFromUtf8(std::string_view value) {
-    return std::filesystem::path(std::u8string(
-        reinterpret_cast<const char8_t*>(value.data()),
-        reinterpret_cast<const char8_t*>(value.data()) + value.size()));
-}
 
 }  // namespace
 
@@ -41,7 +31,7 @@ UserSettings UserSettingsStore::load() const {
     while (std::getline(stream, line)) {
         if (line.starts_with(kLastDirectoryKey)) {
             settings.lastSvgDirectory =
-                pathFromUtf8(std::string_view(line).substr(kLastDirectoryKey.size()));
+                core::pathFromUtf8(std::string_view(line).substr(kLastDirectoryKey.size()));
             break;
         }
     }
@@ -60,7 +50,7 @@ void UserSettingsStore::save(const UserSettings& settings) const {
     if (!stream) {
         return;
     }
-    stream << kLastDirectoryKey << pathToUtf8(settings.lastSvgDirectory) << '\n';
+    stream << kLastDirectoryKey << core::pathToUtf8(settings.lastSvgDirectory) << '\n';
 }
 
 }  // namespace viewer::platform

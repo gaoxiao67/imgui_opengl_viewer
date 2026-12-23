@@ -86,6 +86,8 @@ struct ViewerViewStats {
 
 struct UiActions {
     bool importRequested = false;
+    bool openArkeRequested = false;
+    bool importArkeSelectionRequested = false;
     bool loadRequested = false;
     bool reloadRequested = false;
     bool sampleRequested = false;

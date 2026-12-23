@@ -1,6 +1,8 @@
+#include "ArkeProtocol.h"
 #include "viewer/core/Camera2D.h"
 #include "viewer/core/LayerMetadata.h"
 #include "viewer/core/MeshBuilder.h"
+#include "viewer/core/PathText.h"
 #include "viewer/core/ViewCamera.h"
 #include "viewer/platform/UserSettings.h"
 #include "viewer/svg/SvgParser.h"
@@ -11,6 +13,7 @@
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <limits>
 #include <stdexcept>
@@ -300,11 +303,59 @@ void testBundledLayerSamples() {
 void testPersistentLastDirectory() {
     viewer::platform::UserSettingsStore store;
     const std::filesystem::path expected =
-        std::filesystem::path(std::getenv("APPDATA")) / "remembered" / "svg-layers";
+        std::filesystem::path(std::getenv("APPDATA")) / u8"图层目录";
     store.save({expected});
     const viewer::platform::UserSettings loaded = store.load();
     check(loaded.lastSvgDirectory == expected,
           "Last SVG directory was not persisted and restored.");
+}
+
+void testArkeSelection() {
+    using viewer::platform::detail::parseArkeSelection;
+    const auto paths = parseArkeSelection(R"JSON({
+      "v":1,"windows":[
+        {"active":false,"tabs":[{"active":true,"panes":[{"active":true,"selection":["/old.svg"]}]}]},
+        {"active":true,"tabs":[
+          {"active":false,"panes":[{"active":true,"selection":["/inactive.svg"]}]},
+          {"active":true,"panes":[
+            {"active":false,"selection":["/other.svg"]},
+            {"active":true,"selection":[
+              "D:/\u56fe\u5c42/a.SVG","D:/\u56fe\u5c42/b.txt",
+              "/ignored.jpg","relative.svg","sftp://host/remote.svg"
+            ]}
+          ]}
+        ]}
+      ]
+    })JSON");
+#if defined(_WIN32)
+    check(paths.size() == 2 && paths[0] == std::filesystem::path(u8"D:/图层/a.SVG") &&
+              paths[1] == std::filesystem::path(u8"D:/图层/b.txt"),
+          "Only supported files in Arke's active pane should be imported, in selection order.");
+#else
+    check(paths.empty(), "Foreign or remote paths must not be accepted as local files.");
+#endif
+    check(parseArkeSelection(R"({"v":1,"windows":[]})").empty(),
+          "No Arke windows should produce an empty selection.");
+}
+
+void testUnicodeSceneFiles() {
+    const auto testDirectory = std::filesystem::path(std::getenv("APPDATA")) / u8"导入测试";
+    std::filesystem::create_directories(testDirectory);
+    const auto svgPath = testDirectory / u8"轮廓-depth-12.5.svg";
+    const auto txtPath = testDirectory / u8"三角形.txt";
+    {
+        std::ofstream svg(svgPath);
+        svg << R"(<svg><path d="M 0 0 L 10 0 L 0 10 Z"/></svg>)";
+        std::ofstream txt(txtPath);
+        txt << "0 0 1 10 0 2 0 10 3\n";
+    }
+    const auto svg = viewer::svg::SvgParser{}.parseFile(svgPath);
+    check(svg.shapes.size() == 1 && svg.depth == 12.5F &&
+              viewer::core::pathFromUtf8(svg.source) == svgPath,
+          "SVG Unicode paths and filename depth must survive import.");
+    const auto txt = viewer::txt::TriangleTextParser{}.parseFile(txtPath);
+    check(txt.triangles.size() == 1 && viewer::core::pathFromUtf8(txt.source) == txtPath,
+          "TXT Unicode paths must survive import.");
 }
 
 void testTriangleTextParsing() {
@@ -348,6 +399,8 @@ int main() {
         testViewModeCamera();
         testBundledLayerSamples();
         testPersistentLastDirectory();
+        testArkeSelection();
+        testUnicodeSceneFiles();
         testTriangleTextParsing();
         std::cout << "All viewer tests passed.\n";
         return 0;

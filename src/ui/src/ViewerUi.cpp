@@ -143,6 +143,14 @@ void ViewerUi::draw(const ViewerViewStats& stats,
     if (ImGui::Button("Import SVG / TXT files...", ImVec2(-1.0F, 0.0F))) {
         actions.importRequested = true;
     }
+#if defined(_WIN32)
+    if (ImGui::Button("Open last folder in Arke", ImVec2(-1.0F, 0.0F))) {
+        actions.openArkeRequested = true;
+    }
+    if (ImGui::Button("Import Arke selection", ImVec2(-1.0F, 0.0F))) {
+        actions.importArkeSelectionRequested = true;
+    }
+#endif
     if (ImGui::Button(stats.is3D ? "Switch to 2D projection" : "Switch to 3D view",
                       ImVec2(-1.0F, 0.0F))) {
         actions.toggleViewModeRequested = true;

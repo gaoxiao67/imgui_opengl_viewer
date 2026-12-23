@@ -57,12 +57,14 @@ target_include_directories(viewer_ui PUBLIC src/ui/include)
 target_link_libraries(viewer_ui PUBLIC viewer_core viewer_imgui)
 
 add_library(viewer_platform STATIC
+    src/platform/src/ArkeIntegration.cpp
     src/platform/src/FileDialog.cpp
     src/platform/src/UserSettings.cpp
 )
 target_include_directories(viewer_platform PUBLIC src/platform/include)
+target_link_libraries(viewer_platform PRIVATE viewer_core nlohmann_json::nlohmann_json)
 if(WIN32)
-    target_link_libraries(viewer_platform PRIVATE comdlg32)
+    target_link_libraries(viewer_platform PRIVATE comdlg32 shell32 user32)
 endif()
 
 add_library(viewer_app STATIC
@@ -120,6 +122,7 @@ option(VIEWER_BUILD_TESTS "Build lightweight viewer tests" ON)
 if(VIEWER_BUILD_TESTS)
     enable_testing()
     add_executable(viewer_tests tests/ViewerTests.cpp)
+    target_include_directories(viewer_tests PRIVATE src/platform/src)
     target_link_libraries(viewer_tests PRIVATE viewer_svg viewer_txt viewer_core viewer_platform)
     target_compile_definitions(viewer_tests PRIVATE
         VIEWER_ASSET_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets"
